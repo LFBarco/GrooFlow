@@ -26,6 +26,16 @@ export type CashbackSettings = {
   updatedAt?: string | null;
 };
 
+/** Desglose opcional alineado al resumen SUNAT (montos en soles). */
+export type CashbackSunatExtras = {
+  descuentoGlobal: number;
+  ventaGratuita: number;
+  ventaExportacion: number;
+  otrosTributos: number;
+  isc: number;
+  icbper: number;
+};
+
 export type CashbackInvoice = {
   id: string;
   usuarioId: string;
@@ -44,6 +54,14 @@ export type CashbackInvoice = {
   periodo: string;
   base: number;
   igv: number;
+  /** Operaciones exoneradas (no generan IGV ni cashback). */
+  exonerado: number;
+  /** Operaciones inafectas (no generan IGV ni cashback). */
+  inafecto: number;
+  /** Sumatoria otros cargos (SUNAT); no es op. exonerada. */
+  otrosCargos: number;
+  /** Conceptos SUNAT opcionales (descuentos, ISC, ICBPER, etc.). */
+  sunatExtras: CashbackSunatExtras;
   total: number;
   compradorRuc: string | null;
   categoria: string;
@@ -114,6 +132,15 @@ export type CashbackInvoiceDraft = {
   fechaEmision: string;
   base: string;
   igv: string;
+  exonerado: string;
+  inafecto: string;
+  otrosCargos: string;
+  descuentoGlobal: string;
+  ventaGratuita: string;
+  ventaExportacion: string;
+  otrosTributos: string;
+  isc: string;
+  icbper: string;
   total: string;
   compradorRuc: string;
   categoria: string;
@@ -189,4 +216,4 @@ export type CashbackReport = {
   settings: CashbackSettings;
 };
 
-export type CashbackReviewAction = 'approve' | 'observe' | 'reject' | 'reopen';
+export type CashbackReviewAction = 'approve' | 'observe' | 'reject' | 'reopen' | 'correct';

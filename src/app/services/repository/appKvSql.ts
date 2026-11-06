@@ -77,7 +77,15 @@ export function mergeSystemSettingsSqlAndKv(
     veterinari: { ...fromKv.veterinari, ...fromSql.veterinari },
     bukPe: { ...fromKv.bukPe, ...fromSql.bukPe },
     providers: { ...fromKv.providers, ...fromSql.providers },
-    accounting: { ...fromKv.accounting, ...fromSql.accounting },
+    accounting: {
+      ...(fromKv.accounting || {}),
+      ...(fromSql.accounting || {}),
+      // No perder mapas de sede si un lado viene vacío.
+      pettyCashCreditBySede: {
+        ...(fromKv.accounting?.pettyCashCreditBySede || {}),
+        ...(fromSql.accounting?.pettyCashCreditBySede || {}),
+      },
+    },
   });
 }
 

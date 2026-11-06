@@ -1,4 +1,5 @@
 import type { PettyCashFundDelivery, PettyCashTransaction, PettyCashWeekClosure } from '../types';
+import type { OpeningCarryUserState } from './pettyCashOpeningCarry';
 import { getPettyCashRowType, isFundDeliveryIncome } from './pettyCashAudit';
 import { getOpeningFundForWeek, isWeekClosed } from './pettyCashWeekOpening';
 import { weekKeyMatches } from './pettyCashWeekKey';
@@ -57,7 +58,8 @@ export function getPettyCashWeekBalance(
         weekClosures,
         defaultLimit,
         fundDeliveries,
-        openingCarry
+        openingCarry,
+        transactions
     );
     const expenses = sumCustodianWeekExpenses(transactions, custodianId, weekStr);
     const income = sumCustodianWeekIncome(transactions, custodianId, weekStr);

@@ -63,6 +63,17 @@ function draftPayload(draft: CashbackInvoiceDraft, includePhoto: boolean) {
     fechaEmision: draft.fechaEmision,
     base: parseMoney(draft.base),
     igv: parseMoney(draft.igv),
+    exonerado: parseMoney(draft.exonerado) ?? 0,
+    inafecto: parseMoney(draft.inafecto) ?? 0,
+    otrosCargos: parseMoney(draft.otrosCargos) ?? 0,
+    sunatExtras: {
+      descuentoGlobal: parseMoney(draft.descuentoGlobal) ?? 0,
+      ventaGratuita: parseMoney(draft.ventaGratuita) ?? 0,
+      ventaExportacion: parseMoney(draft.ventaExportacion) ?? 0,
+      otrosTributos: parseMoney(draft.otrosTributos) ?? 0,
+      isc: parseMoney(draft.isc) ?? 0,
+      icbper: parseMoney(draft.icbper) ?? 0,
+    },
     total: parseMoney(draft.total),
     compradorRuc: draft.compradorRuc.replace(/\D/g, ''),
     categoria: draft.categoria,
@@ -74,8 +85,36 @@ function draftPayload(draft: CashbackInvoiceDraft, includePhoto: boolean) {
   };
 }
 
+/** Evita crashes si el API envía DECIMAL como string o campos nuevos ausentes. */
+function normalizeInvoice(raw: CashbackInvoice): CashbackInvoice {
+  const extras = raw.sunatExtras ?? ({} as CashbackInvoice['sunatExtras']);
+  return {
+    ...raw,
+    base: Number(raw.base) || 0,
+    igv: Number(raw.igv) || 0,
+    exonerado: Number(raw.exonerado) || 0,
+    inafecto: Number(raw.inafecto) || 0,
+    otrosCargos: Number(raw.otrosCargos) || 0,
+    sunatExtras: {
+      descuentoGlobal: Number(extras.descuentoGlobal) || 0,
+      ventaGratuita: Number(extras.ventaGratuita) || 0,
+      ventaExportacion: Number(extras.ventaExportacion) || 0,
+      otrosTributos: Number(extras.otrosTributos) || 0,
+      isc: Number(extras.isc) || 0,
+      icbper: Number(extras.icbper) || 0,
+    },
+    total: Number(raw.total) || 0,
+    cashbackMonto: raw.cashbackMonto == null ? null : Number(raw.cashbackMonto) || 0,
+    alertas: Array.isArray(raw.alertas) ? raw.alertas : [],
+  };
+}
+
 export async function fetchCashbackMe(): Promise<CashbackMeResponse> {
-  return request<CashbackMeResponse>('/cashback/me');
+  const json = await request<CashbackMeResponse>('/cashback/me');
+  return {
+    ...json,
+    invoices: (json.invoices ?? []).map(normalizeInvoice),
+  };
 }
 
 export async function createCashbackInvoice(draft: CashbackInvoiceDraft): Promise<CashbackInvoice> {
@@ -83,7 +122,7 @@ export async function createCashbackInvoice(draft: CashbackInvoiceDraft): Promis
     method: 'POST',
     body: JSON.stringify(draftPayload(draft, true)),
   });
-  return json.item;
+  return normalizeInvoice(json.item);
 }
 
 /** `photoChanged` evita reenviar la foto existente cuando solo se corrigen datos. */
@@ -96,7 +135,7 @@ export async function updateCashbackInvoice(
     method: 'PUT',
     body: JSON.stringify(draftPayload(draft, photoChanged)),
   });
-  return json.item;
+  return normalizeInvoice(json.item);
 }
 
 export async function deleteCashbackInvoice(id: string): Promise<void> {
@@ -118,19 +157,36 @@ export async function listCashbackInvoices(filters: {
   for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v);
   const qs = params.toString();
   const json = await request<{ items: CashbackInvoice[] }>(`/cashback/invoices${qs ? `?${qs}` : ''}`);
-  return json.items ?? [];
+  return (json.items ?? []).map(normalizeInvoice);
 }
 
 export async function reviewCashbackInvoice(
   id: string,
   action: CashbackReviewAction,
-  extra: { note?: string; igv?: number | null; total?: number | null; cuentaContable?: string } = {}
+  extra: {
+    note?: string;
+    igv?: number | null;
+    total?: number | null;
+    base?: number | null;
+    exonerado?: number | null;
+    inafecto?: number | null;
+    otrosCargos?: number | null;
+    sunatExtras?: {
+      descuentoGlobal?: number;
+      ventaGratuita?: number;
+      ventaExportacion?: number;
+      otrosTributos?: number;
+      isc?: number;
+      icbper?: number;
+    };
+    cuentaContable?: string;
+  } = {}
 ): Promise<CashbackInvoice> {
   const json = await request<{ item: CashbackInvoice }>(`/cashback/invoices/${encodeURIComponent(id)}/review`, {
     method: 'POST',
     body: JSON.stringify({ action, ...extra }),
   });
-  return json.item;
+  return normalizeInvoice(json.item);
 }
 
 export type CashbackProviderCheck = {
@@ -151,12 +207,17 @@ export async function fetchCashbackSettings(): Promise<CashbackSettings> {
   return json.settings;
 }
 
-export async function saveCashbackSettings(settings: CashbackSettings): Promise<CashbackSettings> {
-  const json = await request<{ settings: CashbackSettings }>('/cashback/settings', {
+export async function saveCashbackSettings(
+  settings: CashbackSettings
+): Promise<{ settings: CashbackSettings; recomputed: number }> {
+  const json = await request<{ settings: CashbackSettings; recomputed?: number }>('/cashback/settings', {
     method: 'PUT',
     body: JSON.stringify(settings),
   });
-  return json.settings;
+  return {
+    settings: json.settings,
+    recomputed: typeof json.recomputed === 'number' ? json.recomputed : 0,
+  };
 }
 
 export async function fetchCashbackBalances(): Promise<CashbackUserBalanceRow[]> {

@@ -35,7 +35,8 @@ export const KV_WRITE_MODULES: Record<string, readonly string[]> = {
   'data:treasuryBankMovements': ['Tesorería'],
   'data:monthlyClosures': ['Reportes'],
   'settings:config': ['Configuración'],
-  'settings:system': ['Configuración'],
+  /** Solo Contabilidad (no-admin) escribe settings:system — bloque accounting en BE. Admin vía isSuperAdmin. */
+  'settings:system': ['Contabilidad'],
   'settings:theme': ['Configuración'],
   'settings:alertThresholds': ['Configuración'],
   'data:sedes': ['Configuración'],
@@ -85,13 +86,22 @@ export function canWriteKvKey(
   if (!modules || modules.length === 0) return false;
   // Backend: users/roles nunca se escriben por menú; solo admin.
   if (kvKey === 'data:users' || kvKey === 'data:roles') return false;
-  // System/RRHH/sedes: solo admin (espejo backend). Asistencia sí es escribible por módulo.
-  if (kvKey === 'settings:system' || kvKey === 'settings:rrhh' || kvKey === 'data:sedes') {
+  // RRHH/sedes: solo admin. settings:system: Contabilidad vía KV_WRITE_MODULES.
+  if (kvKey === 'settings:rrhh' || kvKey === 'data:sedes') {
     return false;
   }
   const allowedMods = modules.filter((mod) => roleHasModuleAccess(options.permissions!, mod));
   if (allowedMods.length === 0) return false;
   // Sin mapa de acciones (backend viejo): conservar comportamiento por módulo.
   if (options.menuActions == null) return true;
+  // settings:system (Contabilidad): BE exige editar/agregar/configurar — no solo eliminar.
+  if (kvKey === 'settings:system') {
+    return allowedMods.some(
+      (mod) =>
+        options.menuActions![mod]?.editar === true ||
+        options.menuActions![mod]?.agregar === true ||
+        options.menuActions![mod]?.configurar === true
+    );
+  }
   return hasAnyWriteMenuAction(options.menuActions, allowedMods);
 }

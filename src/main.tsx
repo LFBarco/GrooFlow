@@ -10,6 +10,18 @@ import { warnProductionConfigIssues } from "./app/config/productionGuard";
 
 warnProductionConfigIssues();
 
+/** Tras un deploy, chunks viejos en caché/preload fallan: una recarga limpia recupera. */
+if (import.meta.env.PROD) {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    const key = 'grooflow_preload_retry';
+    if (!sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, '1');
+      window.location.reload();
+    }
+  });
+}
+
 /** PWA: registrar service worker solo en producción (Hostinger / preview build). */
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

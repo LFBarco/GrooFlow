@@ -105,6 +105,11 @@ import {
   UniformesModule,
   MarketingEventosModule,
   CashbackModule,
+  DescuentosClinicaModule,
+  PostgradosModule,
+  ExtornosModule,
+  NominaDescuentosModule,
+  BancoFirmasModule,
   TelefonosModule,
   RrhhModule,
   CatalogCrudPage,
@@ -747,6 +752,18 @@ export default function App() {
     return ci?.permissions ?? null;
   }, [menuPermissions, roles, currentUser.role]);
 
+  /** Admin o Contabilidad con alta/edición/config (espejo BE can_write_accounting_settings). */
+  const canPersistSystemSettings = useMemo(() => {
+    if (canPersistAdminKv) return true;
+    if (isSuperAdmin) return true;
+    // No usar eliminar: el BE solo acepta editar/agregar/configurar para accounting.
+    return (
+      hasMenuAction(menuActions, 'Contabilidad', 'editar', { isSuperAdmin }) ||
+      hasMenuAction(menuActions, 'Contabilidad', 'agregar', { isSuperAdmin }) ||
+      hasMenuAction(menuActions, 'Contabilidad', 'configurar', { isSuperAdmin })
+    );
+  }, [canPersistAdminKv, menuActions, isSuperAdmin]);
+
   const canWriteAppKv = useCallback(
     (kvKey: string) =>
       canWriteKvKey(kvKey, {
@@ -946,7 +963,7 @@ export default function App() {
 
   const { persistSystemSettingsNow, handlePersistSystemSettings } = useSystemSettingsPersistence({
     isDataLoaded,
-    canPersistSystemSettings: canPersistAdminKv,
+    canPersistSystemSettings,
     systemSettings,
     setSystemSettings,
     hydratedRef: systemSettingsHydratedFromKvRef,
@@ -1287,12 +1304,17 @@ export default function App() {
     if (key === 'maintenance:transactionsClearedAt') return false;
 
     let applied = false;
+    /** Poll frecuente de caja chica: no molestar con toast en cada ciclo. */
+    const quietRemoteToastKeys = new Set<string>(['data:pettyCash', PETTY_CASH_META_KV_KEY]);
 
     const finish = (): boolean => {
       if (!applied) return false;
       markCrossTabEchoWindow(key);
       const now = Date.now();
-      if (now - remoteKvToastLastAtRef.current >= 4000) {
+      if (
+        !quietRemoteToastKeys.has(key) &&
+        now - remoteKvToastLastAtRef.current >= 4000
+      ) {
         remoteKvToastLastAtRef.current = now;
         toast.info(
           isRestBackend() ? 'Datos actualizados desde el servidor' : 'Actualizado desde otra pestaña',
@@ -1339,22 +1361,24 @@ export default function App() {
       }
       case PETTY_CASH_META_KV_KEY: {
         if (!systemSettingsHydratedFromKvRef.current) return false;
-        setSystemSettings((prev) => {
-          const next = applyPettyCashMetaRemoteUpdate(
-            prev,
-            value,
-            pettyCashMetaKvLatestRef,
-            {
-              transactions: pettyCashKvLatestRef.current,
-              users: usersKvLatestRef.current,
-              globalFundLimit: prev.pettyCash?.totalFundLimit,
-            }
-          );
-          if (!next) return prev;
-          systemSettingsKvLatestRef.current = next;
-          systemSettingsKvCooldownUntilRef.current = Date.now() + KV_DOMAIN_COOLDOWN_MS;
-          return next;
-        });
+        // Usar latestRef (no el prev de React): un setState stale pisaba accounting
+        // (cuentas Cashback / IGV) justo después de asignarlas en Contabilidad.
+        const baseSettings = systemSettingsKvLatestRef.current;
+        const next = applyPettyCashMetaRemoteUpdate(
+          baseSettings,
+          value,
+          pettyCashMetaKvLatestRef,
+          {
+            transactions: pettyCashKvLatestRef.current,
+            users: usersKvLatestRef.current,
+            globalFundLimit: baseSettings.pettyCash?.totalFundLimit,
+          }
+        );
+        if (!next) return false;
+        if (kvPayloadsEqual(baseSettings, next)) return false;
+        systemSettingsKvLatestRef.current = next;
+        systemSettingsKvCooldownUntilRef.current = Date.now() + KV_DOMAIN_COOLDOWN_MS;
+        setSystemSettings(next);
         applied = true;
         break;
       }
@@ -4685,6 +4709,77 @@ export default function App() {
             <div className="animate-in fade-in duration-150">
               <Suspense fallback={<RouteLoader />}>
                 <CashbackModule chartOfAccounts={chartOfAccounts} accountingLinks={systemSettings.accounting ?? {}} />
+              </Suspense>
+            </div>
+          )}
+
+          {view === 'descuentosClinica' && (
+            <div className="animate-in fade-in duration-150">
+              <Suspense fallback={<RouteLoader />}>
+                <DescuentosClinicaModule
+                  sedes={sedesForUserForms}
+                  canAdd={hasMenuAction(menuActions, 'Descuentos Clínica', 'agregar', { isSuperAdmin })}
+                  canEdit={hasMenuAction(menuActions, 'Descuentos Clínica', 'editar', { isSuperAdmin })}
+                  canDelete={hasMenuAction(menuActions, 'Descuentos Clínica', 'eliminar', { isSuperAdmin })}
+                  canReview={
+                    isSuperAdmin ||
+                    hasMenuAction(menuActions, 'Descuentos Clínica', 'editar', { isSuperAdmin }) ||
+                    hasMenuAction(menuActions, 'Descuentos Clínica', 'configurar', { isSuperAdmin })
+                  }
+                  canConfigure={
+                    isSuperAdmin ||
+                    hasMenuAction(menuActions, 'Descuentos Clínica', 'configurar', { isSuperAdmin })
+                  }
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {view === 'postgrados' && (
+            <div className="animate-in fade-in duration-150">
+              <Suspense fallback={<RouteLoader />}>
+                <PostgradosModule />
+              </Suspense>
+            </div>
+          )}
+
+          {view === 'extornos' && (
+            <div className="animate-in fade-in duration-150">
+              <Suspense fallback={<RouteLoader />}>
+                <ExtornosModule
+                  sedes={sedesForUserForms}
+                  adminName={currentUser?.name || currentUser?.email || ''}
+                  canAdd={hasMenuAction(menuActions, 'Extornos', 'agregar', { isSuperAdmin })}
+                  canEdit={hasMenuAction(menuActions, 'Extornos', 'editar', { isSuperAdmin })}
+                  canDelete={hasMenuAction(menuActions, 'Extornos', 'eliminar', { isSuperAdmin })}
+                  canReview={
+                    isSuperAdmin || hasMenuAction(menuActions, 'Extornos', 'configurar', { isSuperAdmin })
+                  }
+                  canPay={
+                    isSuperAdmin ||
+                    hasMenuAction(menuActions, 'Extornos', 'editar', { isSuperAdmin }) ||
+                    hasPermission('Tesorería')
+                  }
+                  canConfigure={
+                    isSuperAdmin || hasMenuAction(menuActions, 'Extornos', 'configurar', { isSuperAdmin })
+                  }
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {view === 'nominaDescuentos' && (
+            <div className="animate-in fade-in duration-150">
+              <Suspense fallback={<RouteLoader />}>
+                <NominaDescuentosModule asistencia={systemSettings.asistencia} />
+              </Suspense>
+            </div>
+          )}
+
+          {view === 'bancoFirmas' && (
+            <div className="animate-in fade-in duration-150">
+              <Suspense fallback={<RouteLoader />}>
+                <BancoFirmasModule />
               </Suspense>
             </div>
           )}

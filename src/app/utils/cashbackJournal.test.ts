@@ -21,6 +21,8 @@ const inv = (patch: Partial<CashbackInvoice> = {}): CashbackInvoice => ({
   periodo: '2026-09',
   base: 100,
   igv: 18,
+  exonerado: 0,
+  inafecto: 0,
   total: 118,
   compradorRuc: '20999999991',
   categoria: 'alimentacion',
@@ -89,5 +91,20 @@ describe('buildCashbackInvoiceJournal', () => {
     expect(cashbackInvoiceHasJournal(inv())).toBe(true);
     expect(cashbackInvoiceHasJournal(inv({ estado: 'liquidada' }))).toBe(true);
     expect(cashbackInvoiceHasJournal(inv({ estado: 'en_revision' }))).toBe(false);
+  });
+
+  it('incluye op. exonerada e inafecta en el debe de gasto', () => {
+    const b = buildCashbackInvoiceJournal(
+      inv({ base: 80, igv: 14.4, exonerado: 10, inafecto: 5, total: 109.4 }),
+      [],
+      links,
+      'Alimentación'
+    );
+    expect(b.warnings).toEqual([]);
+    expect(b.lines.map((l) => [l.accountCode, l.debit, l.credit])).toEqual([
+      ['6311101', 95, 0],
+      ['4011101', 14.4, 0],
+      ['4699001', 0, 109.4],
+    ]);
   });
 });

@@ -15,7 +15,7 @@ import { Textarea } from '../ui/textarea';
 
 type Props = {
   settings: CashbackSettings;
-  onSaved: (settings: CashbackSettings) => void;
+  onSaved: (settings: CashbackSettings, meta?: { recomputed: number }) => void;
 };
 
 const num = (v: string) => (v.trim() === '' ? 0 : Number(v.replace(',', '.')) || 0);
@@ -49,13 +49,17 @@ export function CashbackSettingsPanel({ settings, onSaved }: Props) {
     }
     setSaving(true);
     try {
-      const saved = await saveCashbackSettings({
+      const { settings: saved, recomputed } = await saveCashbackSettings({
         ...effective,
         payoutTreatment: 'reembolso',
         essaludRate: 0,
       });
-      toast.success('Reglas de Cashback guardadas.');
-      onSaved(saved);
+      toast.success(
+        recomputed > 0
+          ? `Reglas guardadas. Se recalcularon ${recomputed} factura${recomputed === 1 ? '' : 's'} aprobada${recomputed === 1 ? '' : 's'} (aún no liquidadas).`
+          : 'Reglas de Cashback guardadas.'
+      );
+      onSaved(saved, { recomputed });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'No se pudo guardar.');
     } finally {

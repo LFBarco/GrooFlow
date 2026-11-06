@@ -1,19 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, Eye, Loader2, MessageSquareWarning, RefreshCw, RotateCcw, Search, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, Eye, Loader2, MessageSquareWarning, Pencil, RefreshCw, RotateCcw, Search, Trash2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
 import type { AccountingLinkSettings, ChartOfAccountEntry } from '../../types';
 import type { CashbackInvoice, CashbackReviewAction, CashbackSettings } from '../../types/cashback';
 import { chartSelectOptionsWithOrphanExpenseClasses } from '../../utils/chartOfAccountsHelpers';
 import { AccountCombobox } from '../ui/account-combobox';
-import { fetchCashbackPhoto, listCashbackInvoices, reviewCashbackInvoice } from '../../utils/cashbackApi';
+import { appConfirm } from '../ui/app-dialog';
+import {
+  deleteCashbackInvoice,
+  fetchCashbackPhoto,
+  listCashbackInvoices,
+  reviewCashbackInvoice,
+} from '../../utils/cashbackApi';
 import { exportCashbackInvoicesExcel } from '../../utils/cashbackExport';
-import { categoryLabel, computeCashback, currentPeriod, formatPen, parseMoney, shiftPeriod } from '../../utils/cashbackRules';
+import {
+  categoryLabel,
+  computeCashback,
+  currentPeriod,
+  displayCashbackAmount,
+  formatPen,
+  parseCashbackAmountParts,
+  shiftPeriod,
+  sumCashbackSunatParts,
+} from '../../utils/cashbackRules';
 import { Button } from '../ui/button';
 import { Card, CardContent } from '../ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
+import { CashbackSunatAmounts, invoiceToAmountDraftFields } from './CashbackSunatAmounts';
+import type { CashbackInvoiceDraft } from '../../types/cashback';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Textarea } from '../ui/textarea';
 import { CashbackPhotoDialog, CashbackStateBadge } from './CashbackShared';
@@ -46,7 +63,7 @@ export function CashbackReviewPanel({
   onChanged,
 }: Props) {
   const globalExpenseAccount = (accountingLinks.cashbackExpenseAccountCode || '').trim();
-  const [estado, setEstado] = useState('pendientes');
+  const [estado, setEstado] = useState('todas');
   const [desde, setDesde] = useState(shiftPeriod(currentPeriod(), -2));
   const [hasta, setHasta] = useState(currentPeriod());
   const [q, setQ] = useState('');
@@ -54,6 +71,7 @@ export function CashbackReviewPanel({
   const [loading, setLoading] = useState(true);
   const [reviewing, setReviewing] = useState<CashbackInvoice | null>(null);
   const [photoOf, setPhotoOf] = useState<CashbackInvoice | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -83,14 +101,48 @@ export function CashbackReviewPanel({
     { total: 0, igv: 0, cb: 0 }
   );
 
-  const handleReviewed = (updated: CashbackInvoice) => {
-    setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+  const handleReviewed = (updated: CashbackInvoice | null) => {
+    if (updated) {
+      setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+    } else if (reviewing) {
+      setItems((prev) => prev.filter((i) => i.id !== reviewing.id));
+    }
     setReviewing(null);
     onChanged();
   };
 
+  const removeRow = async (inv: CashbackInvoice) => {
+    if (inv.estado === 'liquidada') {
+      toast.error('No se puede eliminar una factura liquidada.');
+      return;
+    }
+    const ok = await appConfirm(
+      `¿Eliminar la factura ${inv.serie}-${inv.numero} de ${inv.usuarioNombre}?` +
+        (inv.estado === 'aprobada' ? ' Se quitará el cashback aprobado.' : '')
+    );
+    if (!ok) return;
+    setDeletingId(inv.id);
+    try {
+      await deleteCashbackInvoice(inv.id);
+      toast.success('Factura eliminada.');
+      setItems((prev) => prev.filter((x) => x.id !== inv.id));
+      onChanged();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo eliminar.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-sm text-sky-900 dark:text-sky-100">
+        <p className="font-medium">Acciones en cada fila</p>
+        <p className="text-xs opacity-90">
+          Usa <strong>Editar</strong> para corregir montos (IGV, op. exonerada, op. inafecta) y <strong>Eliminar</strong> para borrar.
+          Las liquidadas no se pueden modificar. También está la pestaña <strong>Por persona</strong> con el detalle acumulado.
+        </p>
+      </div>
       <Card>
         <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1 lg:col-span-2">
@@ -207,7 +259,18 @@ export function CashbackReviewPanel({
                   </td>
                   <td className="p-2 text-right tabular-nums">{formatPen(inv.total)}</td>
                   <td className="p-2 text-right tabular-nums">{formatPen(inv.igv)}</td>
-                  <td className="p-2 text-right tabular-nums">{inv.cashbackMonto !== null ? formatPen(inv.cashbackMonto) : '—'}</td>
+                  <td className="p-2 text-right tabular-nums">
+                    {(() => {
+                      const cb = displayCashbackAmount(settings, inv);
+                      if (cb.amount === null) return '—';
+                      return (
+                        <span title={cb.estimated ? 'Estimado con la regla vigente' : undefined}>
+                          {formatPen(cb.amount)}
+                          {cb.estimated ? <span className="ml-1 text-[10px] text-muted-foreground">est.</span> : null}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   <td className="p-2">
                     <CashbackStateBadge state={inv.estado} />
                     {inv.alertas.length > 0 ? (
@@ -217,14 +280,38 @@ export function CashbackReviewPanel({
                     ) : null}
                   </td>
                   <td className="p-2">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex min-w-[200px] flex-wrap justify-end gap-1">
                       <Button variant="ghost" size="icon" title="Ver comprobante" onClick={() => setPhotoOf(inv)}>
                         <Eye className="h-4 w-4" />
                       </Button>
-                      {canReview ? (
-                        <Button variant="outline" size="sm" onClick={() => setReviewing(inv)}>
-                          Revisar
-                        </Button>
+                      {canReview && inv.estado !== 'liquidada' ? (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 gap-1"
+                            onClick={() => setReviewing(inv)}
+                            title="Editar / revisar montos"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Editar
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 gap-1 border-rose-500/40 text-rose-600"
+                            disabled={deletingId === inv.id}
+                            onClick={() => void removeRow(inv)}
+                            title="Eliminar factura"
+                          >
+                            {deletingId === inv.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                            Eliminar
+                          </Button>
+                        </>
                       ) : null}
                     </div>
                   </td>
@@ -248,7 +335,7 @@ export function CashbackReviewPanel({
   );
 }
 
-function CashbackReviewDialog({
+export function CashbackReviewDialog({
   invoice,
   settings,
   chartOfAccounts,
@@ -261,27 +348,34 @@ function CashbackReviewDialog({
   chartOfAccounts: ChartOfAccountEntry[];
   globalExpenseAccount: string;
   onClose: () => void;
-  onReviewed: (inv: CashbackInvoice) => void;
+  onReviewed: (inv: CashbackInvoice | null) => void;
 }) {
   const [photo, setPhoto] = useState('');
   const [note, setNote] = useState('');
-  const [igv, setIgv] = useState('');
-  const [total, setTotal] = useState('');
+  const emptyAmounts = invoiceToAmountDraftFields({
+    base: 0,
+    igv: 0,
+    total: 0,
+    exonerado: 0,
+    inafecto: 0,
+    otrosCargos: 0,
+    sunatExtras: {},
+  });
+  const [amounts, setAmounts] = useState(emptyAmounts);
   const [account, setAccount] = useState('');
   const accountLocked = globalExpenseAccount !== '';
   const accountOptions = useMemo(
     () => chartSelectOptionsWithOrphanExpenseClasses(chartOfAccounts, account),
     [chartOfAccounts, account]
   );
-  const [busy, setBusy] = useState<CashbackReviewAction | null>(null);
+  const [busy, setBusy] = useState<CashbackReviewAction | 'delete' | null>(null);
   const id = invoice?.id ?? null;
 
   useEffect(() => {
     setPhoto('');
     setNote('');
     if (!invoice) return;
-    setIgv(invoice.igv.toFixed(2));
-    setTotal(invoice.total.toFixed(2));
+    setAmounts(invoiceToAmountDraftFields(invoice));
     setAccount(globalExpenseAccount || invoice.cuentaContable || '');
     let cancelled = false;
     if (invoice.hasPhoto) {
@@ -296,12 +390,31 @@ function CashbackReviewDialog({
   }, [id]);
 
   if (!invoice) return null;
-  const igvNum = parseMoney(igv) ?? invoice.igv;
-  const totalNum = parseMoney(total) ?? invoice.total;
-  const preview = computeCashback(settings, igvNum, totalNum);
+  const parts = parseCashbackAmountParts(amounts);
+  const preview = computeCashback(settings, parts.igv, parts.total);
   const isPdf = photo.startsWith('data:application/pdf');
   const reviewable = invoice.estado === 'en_revision' || invoice.estado === 'observada';
+  const correctable = invoice.estado === 'aprobada';
+  const amountsEditable = reviewable || correctable;
   const reopenable = invoice.estado === 'aprobada' || invoice.estado === 'rechazada' || invoice.estado === 'observada';
+  const deletable = invoice.estado !== 'liquidada';
+
+  const amountPatch = () => ({
+    base: parts.base,
+    igv: parts.igv,
+    total: parts.total,
+    exonerado: parts.exonerado,
+    inafecto: parts.inafecto,
+    otrosCargos: parts.otrosCargos,
+    sunatExtras: {
+      descuentoGlobal: parts.descuentoGlobal,
+      ventaGratuita: parts.ventaGratuita,
+      ventaExportacion: parts.ventaExportacion,
+      otrosTributos: parts.otrosTributos,
+      isc: parts.isc,
+      icbper: parts.icbper,
+    },
+  });
 
   const act = async (action: CashbackReviewAction) => {
     if ((action === 'observe' || action === 'reject') && note.trim().length < 4) {
@@ -315,15 +428,18 @@ function CashbackReviewDialog({
       );
       return;
     }
+    if (action === 'approve' || action === 'correct') {
+      const suma = sumCashbackSunatParts(parts);
+      if (parts.igv <= 0 || parts.igv >= parts.total || Math.abs(suma - parts.total) > 0.1) {
+        toast.error('Revisa el desglose SUNAT: la sumatoria debe coincidir con el importe total.');
+        return;
+      }
+    }
     setBusy(action);
     try {
       const corrected =
-        action === 'approve'
-          ? {
-              igv: igvNum !== invoice.igv ? igvNum : null,
-              total: totalNum !== invoice.total ? totalNum : null,
-              cuentaContable: effectiveAccount,
-            }
+        action === 'approve' || action === 'correct'
+          ? { ...amountPatch(), cuentaContable: effectiveAccount || undefined }
           : action === 'observe'
             ? { cuentaContable: effectiveAccount }
             : {};
@@ -331,15 +447,35 @@ function CashbackReviewDialog({
       toast.success(
         action === 'approve'
           ? `Aprobada: ${formatPen(updated.cashbackMonto ?? 0)} de cashback.`
-          : action === 'observe'
-            ? 'Factura observada: el colaborador podrá corregirla.'
-            : action === 'reject'
-              ? 'Factura rechazada.'
-              : 'Factura devuelta a revisión.'
+          : action === 'correct'
+            ? `Montos corregidos. Cashback: ${formatPen(updated.cashbackMonto ?? 0)}.`
+            : action === 'observe'
+              ? 'Factura observada: el colaborador podrá corregirla.'
+              : action === 'reject'
+                ? 'Factura rechazada.'
+                : 'Factura devuelta a revisión.'
       );
       onReviewed(updated);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'No se pudo registrar la revisión.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const remove = async () => {
+    const ok = await appConfirm(
+      `¿Eliminar definitivamente la factura ${invoice.serie}-${invoice.numero}?` +
+        (invoice.estado === 'aprobada' ? ' Se quitará el cashback aprobado.' : '')
+    );
+    if (!ok) return;
+    setBusy('delete');
+    try {
+      await deleteCashbackInvoice(invoice.id);
+      toast.success('Factura eliminada.');
+      onReviewed(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo eliminar.');
     } finally {
       setBusy(null);
     }
@@ -406,16 +542,11 @@ function CashbackReviewDialog({
               </div>
             ) : null}
 
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label>Total (corrige si no coincide)</Label>
-                <Input inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} disabled={!reviewable} />
-              </div>
-              <div className="space-y-1">
-                <Label>IGV</Label>
-                <Input inputMode="decimal" value={igv} onChange={(e) => setIgv(e.target.value)} disabled={!reviewable} />
-              </div>
-            </div>
+            <CashbackSunatAmounts
+              values={amounts as Pick<CashbackInvoiceDraft, keyof typeof amounts>}
+              onChange={(patch) => setAmounts((prev) => ({ ...prev, ...patch }))}
+              disabled={!amountsEditable}
+            />
             <div className="space-y-1">
               <Label>Cuenta contable de gasto</Label>
               {accountLocked ? (
@@ -424,14 +555,14 @@ function CashbackReviewDialog({
                 <AccountCombobox
                   options={accountOptions}
                   value={account || undefined}
-                  disabled={!reviewable}
+                  disabled={!amountsEditable}
                   placeholder="Buscar cuenta de gasto…"
                   onChange={(v) => setAccount(v === '__none__' ? '' : v)}
                 />
               ) : (
                 <Input
                   value={account}
-                  disabled={!reviewable}
+                  disabled={!amountsEditable}
                   onChange={(e) => setAccount(e.target.value.trim())}
                   placeholder="Ej. 6311101"
                 />
@@ -442,9 +573,10 @@ function CashbackReviewDialog({
                   : 'Sugerida desde la ficha del proveedor. Puedes corregirla antes de aprobar, o configura la cuenta global en Contabilidad.'}
               </p>
             </div>
-            {reviewable ? (
+            {amountsEditable ? (
               <p className="rounded-lg bg-emerald-500/10 p-2 text-emerald-800 dark:text-emerald-200">
-                Al aprobar se reconocen <strong>{formatPen(preview)}</strong> de cashback.
+                {correctable ? 'Cashback recalculado' : 'Al aprobar se reconocen'}:{' '}
+                <strong>{formatPen(preview)}</strong>
               </p>
             ) : null}
 
@@ -461,25 +593,46 @@ function CashbackReviewDialog({
             </div>
           </div>
         </div>
-        <DialogFooter className="flex-wrap gap-2">
-          {reopenable && !reviewable ? (
-            <Button variant="outline" onClick={() => void act('reopen')} disabled={busy !== null}>
-              <RotateCcw className="mr-1 h-4 w-4" /> Devolver a revisión
-            </Button>
-          ) : null}
-          {reviewable ? (
-            <>
-              <Button variant="outline" className="border-rose-500/50 text-rose-600" onClick={() => void act('reject')} disabled={busy !== null}>
-                {busy === 'reject' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <XCircle className="mr-1 h-4 w-4" />} Rechazar
+        <DialogFooter className="flex-wrap gap-2 sm:justify-between">
+          <div className="flex flex-wrap gap-2">
+            {deletable ? (
+              <Button
+                variant="outline"
+                className="border-rose-500/50 text-rose-600"
+                onClick={() => void remove()}
+                disabled={busy !== null}
+              >
+                {busy === 'delete' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Trash2 className="mr-1 h-4 w-4" />}
+                Eliminar
               </Button>
-              <Button variant="outline" className="border-amber-500/50 text-amber-700" onClick={() => void act('observe')} disabled={busy !== null}>
-                {busy === 'observe' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <MessageSquareWarning className="mr-1 h-4 w-4" />} Observar
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {reopenable && !reviewable ? (
+              <Button variant="outline" onClick={() => void act('reopen')} disabled={busy !== null}>
+                <RotateCcw className="mr-1 h-4 w-4" /> Devolver a revisión
               </Button>
-              <Button className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={() => void act('approve')} disabled={busy !== null}>
-                {busy === 'approve' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-1 h-4 w-4" />} Aprobar
+            ) : null}
+            {correctable ? (
+              <Button className="bg-sky-600 text-white hover:bg-sky-500" onClick={() => void act('correct')} disabled={busy !== null}>
+                {busy === 'correct' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Pencil className="mr-1 h-4 w-4" />}
+                Guardar corrección
               </Button>
-            </>
-          ) : null}
+            ) : null}
+            {reviewable ? (
+              <>
+                <Button variant="outline" className="border-rose-500/50 text-rose-600" onClick={() => void act('reject')} disabled={busy !== null}>
+                  {busy === 'reject' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <XCircle className="mr-1 h-4 w-4" />} Rechazar
+                </Button>
+                <Button variant="outline" className="border-amber-500/50 text-amber-700" onClick={() => void act('observe')} disabled={busy !== null}>
+                  {busy === 'observe' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <MessageSquareWarning className="mr-1 h-4 w-4" />} Observar
+                </Button>
+                <Button className="bg-emerald-600 text-white hover:bg-emerald-500" onClick={() => void act('approve')} disabled={busy !== null}>
+                  {busy === 'approve' ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-1 h-4 w-4" />} Aprobar
+                </Button>
+              </>
+            ) : null}
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

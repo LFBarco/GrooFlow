@@ -26,20 +26,20 @@ export function exportCashbackInvoicesExcel(
 ): void {
   const headers = [
     'Periodo', 'Fecha emisión', 'Tipo', 'Serie', 'Número', 'RUC emisor', 'Razón social emisor',
-    'RUC adquirente', 'Base imponible', 'IGV', 'Total', 'Categoría', 'Motivo', 'Colaborador',
+    'RUC adquirente', 'Base imponible', 'IGV', 'Op. exonerada', 'Op. inafecta', 'Total', 'Categoría', 'Motivo', 'Colaborador',
     'Documento', 'Sede', 'Centro de costo', 'Estado', 'Cashback', 'Revisado por', 'Nota revisión',
     'Liquidación', 'Alertas',
   ];
   const rows = invoices.map((i) => [
     i.periodo, i.fechaEmision, i.tipoDoc, i.serie, i.numero, i.emisorRuc, i.emisorNombre ?? '',
-    i.compradorRuc ?? '', i.base, i.igv, i.total, categoryLabel(settings, i.categoria), i.motivo, i.usuarioNombre,
+    i.compradorRuc ?? '', i.base, i.igv, i.exonerado ?? 0, i.inafecto ?? 0, i.total, categoryLabel(settings, i.categoria), i.motivo, i.usuarioNombre,
     i.colaboradorDoc ?? '', i.sede ?? '', i.centroCosto ?? '', CASHBACK_STATE_LABEL[i.estado],
     i.cashbackMonto ?? '', i.revisorNombre ?? '', i.notaRevision ?? '', i.liquidacionId ?? '', i.alertas.join(' · '),
   ]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(
     wb,
-    sheet(headers, rows, [9, 12, 6, 7, 10, 13, 32, 13, 12, 10, 11, 20, 32, 28, 12, 16, 14, 14, 10, 22, 30, 11, 40]),
+    sheet(headers, rows, [9, 12, 6, 7, 10, 13, 32, 13, 12, 10, 12, 12, 11, 20, 32, 28, 12, 16, 14, 14, 10, 22, 30, 11, 40]),
     'Facturas'
   );
   download(wb, `cashback_facturas_${fileLabel}.xlsx`);

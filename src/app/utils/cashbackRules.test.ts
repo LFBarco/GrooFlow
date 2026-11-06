@@ -98,12 +98,53 @@ describe('checkCashbackDraft', () => {
     expect(checkCashbackDraft({ ...valid, igv: '5.00', total: '118.00' }, settings, now).warnings[0]).toMatch(
       /18% ni 10\.5%/
     );
-    expect(checkCashbackDraft({ ...valid, igv: '10.00', total: '110.00' }, settings, now).warnings).toEqual([]);
+    // 10.5% de 100 = 10.50
+    expect(
+      checkCashbackDraft({ ...valid, base: '100.00', igv: '10.50', total: '110.50' }, settings, now).warnings
+    ).toEqual([]);
   });
 
   it('bloquea sin RUC de empresa y emisor = adquirente', () => {
     expect(checkCashbackDraft(valid, { ...settings, companyRucs: [] }, now).errors.compradorRuc).toMatch(/Configura/);
     expect(checkCashbackDraft({ ...valid, emisorRuc: '20601234567' }, settings, now).errors.emisorRuc).toMatch(/adquirente/);
+  });
+
+  it('acepta op. exonerada e inafecta si cuadran con el total', () => {
+    const mixed = {
+      ...valid,
+      base: '80.00',
+      igv: '14.40',
+      exonerado: '10.00',
+      inafecto: '5.00',
+      total: '109.40',
+    };
+    expect(checkCashbackDraft(mixed, settings, now)).toEqual({ errors: {}, warnings: [] });
+    expect(
+      checkCashbackDraft({ ...mixed, total: '120.00' }, settings, now).errors.total
+    ).toMatch(/sumatoria SUNAT|coincidir/i);
+  });
+
+  it('acepta otros cargos SUNAT e IGV 10.5% como en el comprobante', () => {
+    const sunatLike = {
+      ...valid,
+      base: '118.62',
+      igv: '12.46',
+      otrosCargos: '15.42',
+      exonerado: '',
+      inafecto: '',
+      total: '146.50',
+    };
+    expect(checkCashbackDraft(sunatLike, settings, now)).toEqual({ errors: {}, warnings: [] });
+  });
+
+  it('bloquea si la sumatoria SUNAT no cuadra con otros cargos', () => {
+    expect(
+      checkCashbackDraft(
+        { ...valid, base: '100', igv: '18', otrosCargos: '10', total: '118' },
+        settings,
+        now
+      ).errors.total
+    ).toMatch(/sumatoria SUNAT/i);
   });
 });
 

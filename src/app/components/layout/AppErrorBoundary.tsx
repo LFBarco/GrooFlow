@@ -25,7 +25,25 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 
   private handleReload = (): void => {
     sessionStorage.removeItem('grooflow_chunk_retry');
-    window.location.reload();
+    const bust = () => {
+      window.location.href = `${window.location.pathname}?_r=${Date.now()}${window.location.hash || ''}`;
+    };
+    const clearAndReload = async () => {
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.unregister()));
+        }
+      } catch {
+        /* seguir recargando igual */
+      }
+      bust();
+    };
+    void clearAndReload();
   };
 
   render(): ReactNode {
@@ -52,14 +70,14 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
               pierden; recarga la página para continuar.
             </p>
           </div>
-          {import.meta.env.DEV && this.state.error && (
+          {this.state.error?.message ? (
             <pre
               className="text-left text-[11px] text-rose-200/80 overflow-auto max-h-32 p-3 rounded-lg"
               style={{ background: 'rgba(0,0,0,0.35)' }}
             >
               {this.state.error.message}
             </pre>
-          )}
+          ) : null}
           <Button
             type="button"
             onClick={this.handleReload}

@@ -146,43 +146,49 @@ export function useSystemSettingsPersistence(
         return false;
       }
       latestRef.current = merged;
+      const prevMeta = pettyCashMetaLatestRef.current;
       const meta = extractPettyCashMeta(merged.pettyCash);
       pettyCashMetaLatestRef.current = meta;
       const systemPayload = buildSystemKvPayload(merged);
       lastSystemPayloadSigRef.current = JSON.stringify(systemPayload);
+      const metaChanged =
+        JSON.stringify(prevMeta) !== JSON.stringify(meta);
 
       if (PRODUCTION_USE_SQL) {
         const client = await getSupabaseClientLazy();
         if (!client) return false;
         const { data: sess } = await client.auth.getSession();
         const uid = sess.session?.user?.id ?? null;
-        const [settingsSqlOk, metaSqlOk] = await Promise.all([
-          ensureSqlSave(
-            true,
-            'settings:system',
-            () => saveAppKvKey(client, 'settings:system', systemPayload, uid),
-            lastSaveErrorAtRef
-          ),
-          ensureSqlSave(
+        const settingsSqlOk = await ensureSqlSave(
+          true,
+          'settings:system',
+          () => saveAppKvKey(client, 'settings:system', systemPayload, uid),
+          lastSaveErrorAtRef
+        );
+        if (!settingsSqlOk) return false;
+        // Meta de caja chica es opcional aquí: no bloquear guardado de cuentas contables.
+        if (metaChanged) {
+          await ensureSqlSave(
             true,
             PETTY_CASH_META_KV_KEY,
             () => savePettyCashMetaToSql(client, meta, uid),
             lastSaveErrorAtRef
-          ),
-        ]);
-        if (!settingsSqlOk || !metaSqlOk) return false;
+          );
+        }
       }
 
-      const metaKvOk = await enqueueKvSerializedSave(
-        pettyCashMetaChainRef,
-        kvApplyGenerationRef,
-        pettyCashMetaLatestRef,
-        PETTY_CASH_META_KV_KEY,
-        meta
-      );
-      if (!kvSaveSucceeded(metaKvOk)) {
-        toast.error('No se pudieron guardar cierres y dotaciones de caja chica en la nube.');
-        return false;
+      if (metaChanged) {
+        const metaKvOk = await enqueueKvSerializedSave(
+          pettyCashMetaChainRef,
+          kvApplyGenerationRef,
+          pettyCashMetaLatestRef,
+          PETTY_CASH_META_KV_KEY,
+          meta
+        );
+        if (!kvSaveSucceeded(metaKvOk)) {
+          // No abortar: Contabilidad/admin debe poder guardar accounting aunque no tengan Caja Chica.
+          console.warn('[settings:system] meta caja chica no guardada; se continúa con settings:system');
+        }
       }
 
       return persistKvDomainNow({

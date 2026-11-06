@@ -7,12 +7,18 @@ import { PettyCashTransaction } from '../../types';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Input } from '../ui/input';
-import { format, subMonths, startOfMonth, endOfMonth, addMonths } from 'date-fns';
+import { format, subMonths, startOfMonth, endOfMonth, addMonths, parseISO, isValid } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { ArrowUpRight, TrendingUp, DollarSign, PieChart as PieIcon } from 'lucide-react';
 import { formatCurrencyEs, formatNumberEs } from '../../utils/numberFormat';
 import { useModuleSurfaces } from '../../utils/moduleSurfaces';
 import { ChartEmptyState, seriesHasValues } from '../ui/ChartEmptyState';
+import {
+    getPettyCashRowType,
+    isAdminTopUpIncome,
+    isFundDeliveryIncome,
+    isReplenishmentIncome,
+} from '../../utils/pettyCashAudit';
 
 interface PettyCashAnalyticsProps {
     transactions: PettyCashTransaction[];
@@ -55,13 +61,31 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
         return { from: toRaw, to: from };
     }, [dateFrom, dateTo, now]);
 
+    const txLocalDate = (raw: PettyCashTransaction['date']): Date => {
+        if (raw instanceof Date && isValid(raw)) {
+            return new Date(raw.getFullYear(), raw.getMonth(), raw.getDate());
+        }
+        const s = String(raw ?? '');
+        const ymd = s.match(/^(\d{4}-\d{2}-\d{2})/);
+        if (ymd) {
+            const d = parseISO(`${ymd[1]}T12:00:00`);
+            if (isValid(d)) return d;
+        }
+        const d = new Date(raw as string | number | Date);
+        if (!isValid(d)) return new Date(NaN);
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    };
+
     // Filter Logic
     const filteredData = useMemo(() => {
         const startDate = normalizedDateRange.from;
         const endDate = normalizedDateRange.to;
         return transactions.filter(t => {
             if (t.status === 'voided' || t.status === 'rejected') return false;
-            const tDate = new Date(t.date);
+            // Dotación: ya está en apertura de semana; no distorsionar KPIs/gráficos de gasto/ingreso.
+            if (isFundDeliveryIncome(t)) return false;
+            const tDate = txLocalDate(t.date);
+            if (!isValid(tDate)) return false;
             
             const dateMatch = tDate >= startDate && tDate <= endDate;
             const loc = (t.location || 'Principal').trim();
@@ -78,24 +102,40 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
         });
     }, [transactions, selectedLocation, visibleSedes, normalizedDateRange]);
 
-    // KPI Calculations
-    const totalExpense = useMemo(() => 
-        filteredData
-            .filter(t => t.type === 'expense' || !t.type)
-            .reduce((sum, t) => sum + t.amount, 0)
-    , [filteredData]);
+    const expenseRows = useMemo(
+        () => filteredData.filter((t) => getPettyCashRowType(t) === 'expense'),
+        [filteredData]
+    );
 
-    const totalIncome = useMemo(() => 
-        filteredData
-            .filter(t => t.type === 'income')
-            .reduce((sum, t) => sum + t.amount, 0)
-    , [filteredData]);
+    // KPI Calculations
+    const totalExpense = useMemo(
+        () => expenseRows.reduce((sum, t) => sum + (Number(t.amount) || 0), 0),
+        [expenseRows]
+    );
+
+    const totalReplenishment = useMemo(
+        () =>
+            filteredData
+                .filter((t) => isReplenishmentIncome(t))
+                .reduce((sum, t) => sum + (Number(t.amount) || 0), 0),
+        [filteredData]
+    );
+
+    const totalAdminTopup = useMemo(
+        () =>
+            filteredData
+                .filter((t) => isAdminTopUpIncome(t))
+                .reduce((sum, t) => sum + (Number(t.amount) || 0), 0),
+        [filteredData]
+    );
+
+    const totalIncome = totalReplenishment + totalAdminTopup;
 
     const monthlyAverage = useMemo(() => {
-        if (filteredData.length === 0) return 0;
-        const months = new Set(filteredData.map(t => format(new Date(t.date), 'yyyy-MM'))).size;
+        if (expenseRows.length === 0) return 0;
+        const months = new Set(expenseRows.map((t) => format(txLocalDate(t.date), 'yyyy-MM'))).size;
         return months > 0 ? totalExpense / months : 0;
-    }, [filteredData, totalExpense]);
+    }, [expenseRows, totalExpense]);
 
     // Charts Data Preparation
 
@@ -108,80 +148,74 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
             const label = format(d, 'MMM yy', { locale: es });
             const monthKey = format(d, 'yyyy-MM');
             
-            const val = filteredData
-                .filter(t => 
-                    (t.type === 'expense' || !t.type) && 
-                    format(new Date(t.date), 'yyyy-MM') === monthKey
-                )
-                .reduce((sum, t) => sum + t.amount, 0);
+            const val = expenseRows
+                .filter((t) => format(txLocalDate(t.date), 'yyyy-MM') === monthKey)
+                .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
 
             timeline.push({ name: label, value: val });
             d = addMonths(d, 1);
         }
         return timeline;
-    }, [filteredData, normalizedDateRange]);
+    }, [expenseRows, normalizedDateRange]);
 
     // 2. Expenses by Category (Pie Chart)
     const expensesByCategory = useMemo(() => {
         const grouped: Record<string, number> = {};
-        filteredData.filter(t => t.type === 'expense' || !t.type).forEach(t => {
-            grouped[t.category] = (grouped[t.category] || 0) + t.amount;
+        expenseRows.forEach((t) => {
+            const cat = (t.category || 'Sin categoría').trim() || 'Sin categoría';
+            grouped[cat] = (grouped[cat] || 0) + (Number(t.amount) || 0);
         });
         
         return Object.entries(grouped)
             .map(([name, value]) => ({ name, value }))
             .sort((a, b) => b.value - a.value);
-    }, [filteredData]);
+    }, [expenseRows]);
 
     // 3. Expenses by Location (Bar/Donut)
     const expensesByLocation = useMemo(() => {
         const grouped: Record<string, number> = {};
-        filteredData.filter(t => t.type === 'expense' || !t.type).forEach(t => {
+        expenseRows.forEach((t) => {
             const loc = t.location || 'Principal';
-            grouped[loc] = (grouped[loc] || 0) + t.amount;
+            grouped[loc] = (grouped[loc] || 0) + (Number(t.amount) || 0);
         });
 
         return Object.entries(grouped)
             .map(([name, value]) => ({ name, value }))
             .sort((a, b) => b.value - a.value);
-    }, [filteredData]);
+    }, [expenseRows]);
 
     // 4. Expenses by Area
     const expensesByArea = useMemo(() => {
         const grouped: Record<string, number> = {};
-        filteredData
-            .filter(t => t.type === 'expense' || !t.type)
-            .forEach(t => {
-                const areaName = (t.area || 'Sin área').trim();
-                grouped[areaName] = (grouped[areaName] || 0) + t.amount;
-            });
+        expenseRows.forEach((t) => {
+            const areaName = (t.area || 'Sin área').trim();
+            grouped[areaName] = (grouped[areaName] || 0) + (Number(t.amount) || 0);
+        });
 
         return Object.entries(grouped)
             .map(([name, value]) => ({ name, value }))
             .sort((a, b) => b.value - a.value);
-    }, [filteredData]);
+    }, [expenseRows]);
 
     // 5. Top Providers
     const topProviders = useMemo(() => {
         const grouped: Record<string, { amount: number; count: number }> = {};
-        filteredData
-            .filter(t => t.type === 'expense' || !t.type)
-            .forEach(t => {
-                const key = (t.providerName || 'Proveedor no identificado').trim();
-                if (!grouped[key]) grouped[key] = { amount: 0, count: 0 };
-                grouped[key].amount += t.amount;
-                grouped[key].count += 1;
-            });
+        expenseRows.forEach((t) => {
+            const key = (t.providerName || 'Proveedor no identificado').trim();
+            if (!grouped[key]) grouped[key] = { amount: 0, count: 0 };
+            grouped[key].amount += Number(t.amount) || 0;
+            grouped[key].count += 1;
+        });
 
         return Object.entries(grouped)
             .map(([name, agg]) => ({ name, amount: agg.amount, count: agg.count }))
             .sort((a, b) => b.amount - a.amount)
             .slice(0, 5);
-    }, [filteredData]);
+    }, [expenseRows]);
 
     // 6. Smart recommendations and alerts for admins
     const optimizationAlerts = useMemo(() => {
-        const expenseData = filteredData.filter(t => t.type === 'expense' || !t.type);
+        const expenseData = expenseRows;
         if (expenseData.length === 0) {
             return [{
                 level: 'info' as const,
@@ -245,7 +279,7 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
         }
 
         return alerts;
-    }, [filteredData, expensesByArea, topProviders, totalExpense]);
+    }, [expenseRows, expensesByArea, topProviders, totalExpense]);
 
     if (locationOptions.length === 0) {
         return (
@@ -298,7 +332,16 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
                 {([
                   { kind: 'expense' as const, label: 'Gasto Total', value: formatCurrencyEs(totalExpense), sub: 'En el periodo', icon: DollarSign },
                   { kind: 'projection' as const, label: 'Promedio Mensual', value: formatCurrencyEs(monthlyAverage), sub: 'Gasto medio', icon: TrendingUp },
-                  { kind: 'income' as const, label: 'Reposiciones', value: formatCurrencyEs(totalIncome), sub: 'Ingresos al fondo', icon: ArrowUpRight },
+                  {
+                    kind: 'income' as const,
+                    label: 'Reposiciones / refuerzos',
+                    value: formatCurrencyEs(totalIncome),
+                    sub:
+                      totalAdminTopup > 0
+                        ? `Repos ${formatCurrencyEs(totalReplenishment)} · Refuerzos ${formatCurrencyEs(totalAdminTopup)}`
+                        : 'Sin dotación (ya va en apertura)',
+                    icon: ArrowUpRight,
+                  },
                   { kind: 'violet' as const, label: 'Top Categoría', value: expensesByCategory[0]?.name || '-', sub: expensesByCategory[0] ? formatCurrencyEs(expensesByCategory[0].value) : 'Sin datos', icon: PieIcon },
                 ]).map((card, i) => {
                   const kpi = s.kpi[card.kind];
@@ -351,6 +394,9 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
                       <p className="text-xs" style={{ color: s.axisTick }}>¿En qué se gasta más dinero?</p>
                     </div>
                     <div style={{ height: '260px' }}>
+                        {!seriesHasValues(expensesByCategory as unknown as Array<Record<string, unknown>>, ['value']) ? (
+                          <ChartEmptyState message="Sin gastos por categoría en el período." />
+                        ) : (
                         <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
                                 <Pie
@@ -369,6 +415,7 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
                                 <Tooltip contentStyle={s.tooltip} itemStyle={s.tooltipItem} formatter={(value: number) => [formatCurrencyEs(value), 'Monto']} />
                             </PieChart>
                         </ResponsiveContainer>
+                        )}
                     </div>
                 </div>
             </div>
@@ -381,6 +428,9 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
                       <p className="text-xs" style={{ color: s.axisTick }}>Comparativa de consumo por ubicación</p>
                     </div>
                     <div style={{ height: '260px' }}>
+                        {!seriesHasValues(expensesByLocation as unknown as Array<Record<string, unknown>>, ['value']) ? (
+                          <ChartEmptyState message="Sin gastos por sede en el período." />
+                        ) : (
                         <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={expensesByLocation} layout="vertical" margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
                                 <CartesianGrid strokeDasharray="3 6" horizontal={false} stroke={s.gridStroke} />
@@ -390,6 +440,7 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
                                 <Bar dataKey="value" fill="#c084fc" radius={[0, 4, 4, 0]} barSize={28} opacity={0.85} />
                             </BarChart>
                         </ResponsiveContainer>
+                        )}
                     </div>
                 </div>
 
@@ -400,6 +451,9 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
                       <p className="text-xs" style={{ color: s.axisTick }}>Distribución del fondo según área solicitante</p>
                     </div>
                     <div style={{ height: '260px' }}>
+                        {!seriesHasValues(expensesByArea as unknown as Array<Record<string, unknown>>, ['value']) ? (
+                          <ChartEmptyState message="Sin gastos por área en el período." />
+                        ) : (
                         <ResponsiveContainer width="100%" height="100%">
                             <BarChart data={expensesByArea.slice(0, 8)} layout="vertical" margin={{ top: 5, right: 10, left: 5, bottom: 0 }}>
                                 <CartesianGrid strokeDasharray="3 6" horizontal={false} stroke={s.gridStroke} />
@@ -409,6 +463,7 @@ export function PettyCashAnalytics({ transactions, visibleSedes }: PettyCashAnal
                                 <Bar dataKey="value" fill="#34d399" radius={[0, 4, 4, 0]} barSize={24} opacity={0.85} />
                             </BarChart>
                         </ResponsiveContainer>
+                        )}
                     </div>
                 </div>
             </div>

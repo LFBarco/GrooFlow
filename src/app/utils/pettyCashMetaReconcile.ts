@@ -7,6 +7,7 @@ import type {
 import {
   allPettyCashWeekMovementsApproved,
   FUND_DELIVERY_CATEGORY,
+  getPettyCashRowType,
   isFundDeliveryIncome,
 } from './pettyCashAudit';
 import { effectivePettyCashFundLimit } from './pettyCashFund';
@@ -22,6 +23,7 @@ import {
   getOpeningFundForWeek,
   isWeekClosed,
 } from './pettyCashWeekOpening';
+import { buildCustodianWeekChain, findWeekChainSnapshot } from './pettyCashWeekChain';
 import {
   comparePettyCashWeekKeys,
   getNextWeekKey,
@@ -101,16 +103,39 @@ function usersById(users: User[]): Map<string, User> {
   return new Map(users.map((u) => [u.id, u]));
 }
 
+function hasEarlierCustodianActivity(
+  custodianId: string,
+  weekStr: string,
+  closures: PettyCashWeekClosure[],
+  transactions: PettyCashTransaction[],
+  deliveries: PettyCashFundDelivery[]
+): boolean {
+  const earlier = (raw: string | number | null | undefined) => {
+    const key = String(raw ?? '').trim();
+    if (!key || weekKeyMatches(key, weekStr)) return false;
+    return comparePettyCashWeekKeys(key, weekStr) < 0;
+  };
+  if (closures.some((c) => c.custodianId === custodianId && earlier(c.weekNumber))) return true;
+  if (deliveries.some((d) => d.custodianId === custodianId && earlier(d.weekNumber))) return true;
+  return transactions.some(
+    (t) =>
+      t.custodianId === custodianId &&
+      earlier(t.weekNumber) &&
+      isPettyCashMovementActive(t)
+  );
+}
+
+/** El arrastre inicial solo corresponde a la primera semana del fondo, no a un hueco sin dotación. */
 function isPeriodOpeningWeek(
   custodianId: string,
   weekStr: string,
-  closures: PettyCashWeekClosure[]
+  closures: PettyCashWeekClosure[],
+  transactions: PettyCashTransaction[],
+  deliveries: PettyCashFundDelivery[]
 ): boolean {
   const prevWeek = getPreviousWeekKey(weekStr);
   if (!prevWeek) return true;
-  return !closures.some(
-    (c) => c.custodianId === custodianId && weekKeyMatches(c.weekNumber, prevWeek)
-  );
+  return !hasEarlierCustodianActivity(custodianId, weekStr, closures, transactions, deliveries);
 }
 
 function txDateIso(t: PettyCashTransaction): string {
@@ -136,7 +161,7 @@ function reconcileFundDeliveriesFromTransactions(
 
     const user = users.get(custodianId);
     const configured = effectivePettyCashFundLimit(user, globalFundLimit);
-    const periodOpening = isPeriodOpeningWeek(custodianId, weekStr, closures);
+    const periodOpening = isPeriodOpeningWeek(custodianId, weekStr, closures, transactions, out);
     const carryState = getUserOpeningCarryState(user);
     const openingCarryAmount =
       periodOpening && carryState.suggested > 0
@@ -234,6 +259,8 @@ function inferClosuresFromChain(
         continue;
       }
 
+      // Sin dotación no se inventa un cierre: el saldo sigue por la cadena.
+      // Cerrar esa semana queda en manos de quien rinde la caja.
       if (!findFundDeliveryForWeek(custodianId, weekStr, deliveries)) continue;
 
       const weekTxs = transactions.filter(
@@ -253,7 +280,8 @@ function inferClosuresFromChain(
         out,
         limit,
         deliveries,
-        openingCarry
+        openingCarry,
+        transactions
       );
       const expenses = sumCustodianWeekExpenses(transactions, custodianId, weekStr);
       const income = sumCustodianWeekIncome(transactions, custodianId, weekStr);
@@ -280,6 +308,79 @@ function inferClosuresFromChain(
   return out;
 }
 
+function custodianHistoryIsComplete(
+  custodianId: string,
+  transactions: PettyCashTransaction[],
+  closures: PettyCashWeekClosure[]
+): boolean {
+  const own = transactions.filter(
+    (t) => t.custodianId === custodianId && isPettyCashMovementActive(t)
+  );
+  if (own.length === 0) return false;
+  for (const c of closures) {
+    if (c.custodianId !== custodianId) continue;
+    if ((Number(c.expensesTotal) || 0) <= 0.009) continue;
+    const hasExpense = own.some(
+      (t) =>
+        weekKeyMatches(t.weekNumber, c.weekNumber) && getPettyCashRowType(t) === 'expense'
+    );
+    if (!hasExpense) return false;
+  }
+  return true;
+}
+
+/**
+ * Los cierres automáticos guardaron el arrastre inicial otra vez cuando una semana
+ * no tuvo dotación. Se reescriben solo esos cierres, y solo si están todos los movimientos.
+ */
+function realignReconciledClosures(
+  transactions: PettyCashTransaction[],
+  deliveries: PettyCashFundDelivery[],
+  closures: PettyCashWeekClosure[],
+  users: Map<string, User>,
+  globalFundLimit: number
+): PettyCashWeekClosure[] {
+  const custodians = new Set<string>();
+  for (const c of closures) {
+    if (String(c.id).startsWith(RECON_CLOSURE_PREFIX) && c.custodianId) custodians.add(c.custodianId);
+  }
+  const chains = new Map<string, ReturnType<typeof buildCustodianWeekChain>>();
+  for (const custodianId of custodians) {
+    if (!custodianHistoryIsComplete(custodianId, transactions, closures)) continue;
+    const user = users.get(custodianId);
+    chains.set(
+      custodianId,
+      buildCustodianWeekChain({
+        custodianId,
+        transactions,
+        deliveries,
+        closures,
+        openingCarry: getUserOpeningCarryState(user),
+      })
+    );
+  }
+  return closures.map((c) => {
+    if (!String(c.id).startsWith(RECON_CLOSURE_PREFIX)) return c;
+    const chain = chains.get(c.custodianId);
+    if (!chain) return c;
+    const snap = findWeekChainSnapshot(chain, String(c.weekNumber));
+    if (!snap) return c;
+    const same =
+      Math.abs(Number(c.openingFund) - snap.opening) < 0.009 &&
+      Math.abs(Number(c.expensesTotal) - snap.expenses) < 0.009 &&
+      Math.abs(Number(c.closingBalance) - snap.closing) < 0.009 &&
+      Math.abs(Number(c.carriedForward) - snap.closing) < 0.009;
+    if (same) return c;
+    return {
+      ...c,
+      openingFund: snap.opening,
+      expensesTotal: snap.expenses,
+      closingBalance: snap.closing,
+      carriedForward: snap.closing,
+    };
+  });
+}
+
 /**
  * Reconstruye dotaciones y cierres faltantes desde movimientos existentes.
  * No modifica ni elimina transacciones de gastos/ingresos.
@@ -298,6 +399,14 @@ export function reconcilePettyCashMeta(input: ReconcilePettyCashMetaInput): Pett
   );
 
   weekClosures = inferClosuresFromChain(
+    input.transactions,
+    fundDeliveries,
+    weekClosures,
+    users,
+    input.globalFundLimit
+  );
+
+  weekClosures = realignReconciledClosures(
     input.transactions,
     fundDeliveries,
     weekClosures,

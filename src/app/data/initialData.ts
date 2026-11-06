@@ -405,10 +405,18 @@ export function mergeSystemSettings(
       : base.sedesCatalog,
     accounting: {
       ...base.accounting,
+      // Conservar enlaces locales (Cashback debe/haber, IGV, etc.) si el remoto omite el bloque.
+      ...(previous?.accounting || {}),
       ...(incoming.accounting || {}),
       bankAccounts: mergeBankAccounts(
-        incoming.accounting?.bankAccounts ?? base.accounting?.bankAccounts
+        incoming.accounting?.bankAccounts ??
+          previous?.accounting?.bankAccounts ??
+          base.accounting?.bankAccounts
       ),
+      pettyCashCreditBySede: {
+        ...(previous?.accounting?.pettyCashCreditBySede || {}),
+        ...(incoming.accounting?.pettyCashCreditBySede || {}),
+      },
     },
     smartCashFlow: mergeSmartCashFlowSettings(incoming.smartCashFlow ?? base.smartCashFlow),
     veterinari: mergeVeterinariSettings(incoming.veterinari),

@@ -149,6 +149,71 @@ describe('PettyCash Balances & Movements', () => {
     const totalExp = sumCustodianWeekExpenses(txs, 'c-1', '2026-W36');
     expect(totalExp).toBe(50);
   });
+
+  it('excluye dotación de ingresos al saldo (no borra filas; solo cálculo)', () => {
+    const txs: PettyCashTransaction[] = [
+      {
+        id: 'fd-1',
+        date: new Date(),
+        description: 'Dotación',
+        amount: 500,
+        type: 'income',
+        incomeSubtype: 'fund_delivery',
+        category: 'Dotación semanal de fondo fijo',
+        requester: 'Auditoría',
+        custodianId: 'c-1',
+        weekNumber: '2026-W36',
+        status: 'approved',
+      },
+      {
+        id: 'rep-1',
+        date: new Date(),
+        description: 'Reposición',
+        amount: 80,
+        type: 'income',
+        incomeSubtype: 'replenishment',
+        category: 'Reposición',
+        requester: 'A',
+        custodianId: 'c-1',
+        weekNumber: '2026-W36',
+        status: 'approved',
+      },
+      {
+        id: 'exp-1',
+        date: new Date(),
+        description: 'Gasto',
+        amount: 30,
+        type: 'expense',
+        category: 'Otros',
+        requester: 'A',
+        custodianId: 'c-1',
+        weekNumber: '2026-W36',
+        status: 'approved',
+      },
+    ];
+    expect(sumCustodianWeekIncome(txs, 'c-1', '2026-W36')).toBe(80);
+    const balance = getPettyCashWeekBalance(
+      txs,
+      'c-1',
+      '2026-W36',
+      undefined,
+      500,
+      [
+        {
+          id: 'd1',
+          custodianId: 'c-1',
+          weekNumber: '2026-W36',
+          configuredAmount: 500,
+          deliveredAmount: 500,
+          deliveredAt: new Date().toISOString(),
+          deliveredByUserId: 'u1',
+          deliveredByName: 'Aud',
+        },
+      ]
+    );
+    // apertura 500 - gasto 30 + reposición 80 = 550 (dotación no se suma otra vez)
+    expect(balance).toBe(550);
+  });
 });
 
 describe('PettyCash Metadata & Sanitization', () => {

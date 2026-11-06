@@ -25,6 +25,8 @@ import {
   PartyPopper,
   HandCoins,
   Phone,
+  CalendarRange,
+  PenLine,
 } from 'lucide-react';
 
 import type { ViewType } from '../routes';
@@ -309,6 +311,24 @@ export const MODULE_IDENTITY: Partial<Record<ViewType, ModuleIdentity>> = {
     title: 'Cashback por facturas',
     subtitle: 'Sube tus facturas, acumula y recibe tu reconocimiento.',
     icon: HandCoins,
+  }),
+  nominaDescuentos: id({
+    ambientA: GF_PALETTE.indigo,
+    ambientB: GF_PALETTE.cyan,
+    accent: '#94a3b8',
+    accentGlow: 'rgba(148, 163, 184, 0.28)',
+    title: 'Descuentos de nómina',
+    subtitle: 'Cronograma de cuotas que RRHH descuenta en planilla.',
+    icon: CalendarRange,
+  }),
+  bancoFirmas: id({
+    ambientA: GF_PALETTE.blue,
+    ambientB: GF_PALETTE.cyan,
+    accent: '#38bdf8',
+    accentGlow: 'rgba(56, 189, 248, 0.4)',
+    title: 'Banco de firmas',
+    subtitle: 'Registro de firmas y firma electrónica con sello en el documento.',
+    icon: PenLine,
   }),
   telefonos: id({
     ambientA: GF_PALETTE.blue,

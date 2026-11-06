@@ -66,6 +66,15 @@ export function emptyCashbackDraft(settings?: CashbackSettings | null): Cashback
     fechaEmision: '',
     base: '',
     igv: '',
+    exonerado: '',
+    inafecto: '',
+    otrosCargos: '',
+    descuentoGlobal: '',
+    ventaGratuita: '',
+    ventaExportacion: '',
+    otrosTributos: '',
+    isc: '',
+    icbper: '',
     total: '',
     compradorRuc: settings?.companyRucs[0] ?? '',
     categoria: '',
@@ -75,6 +84,119 @@ export function emptyCashbackDraft(settings?: CashbackSettings | null): Cashback
     qrRaw: '',
     photo: '',
   };
+}
+
+export type CashbackAmountParts = {
+  base: number;
+  igv: number;
+  exonerado: number;
+  inafecto: number;
+  otrosCargos: number;
+  descuentoGlobal: number;
+  ventaGratuita: number;
+  ventaExportacion: number;
+  otrosTributos: number;
+  isc: number;
+  icbper: number;
+  total: number;
+};
+
+function moneyOr0(value: string | number | null | undefined): number {
+  const n = parseMoney(value);
+  return n === null ? 0 : Math.max(0, n);
+}
+
+/** Partes numéricas del desglose SUNAT desde el borrador (o montos sueltos). */
+export function parseCashbackAmountParts(
+  src: Partial<
+    Pick<
+      CashbackInvoiceDraft,
+      | 'base'
+      | 'igv'
+      | 'exonerado'
+      | 'inafecto'
+      | 'otrosCargos'
+      | 'descuentoGlobal'
+      | 'ventaGratuita'
+      | 'ventaExportacion'
+      | 'otrosTributos'
+      | 'isc'
+      | 'icbper'
+      | 'total'
+    >
+  >
+): CashbackAmountParts {
+  const total = moneyOr0(src.total);
+  const igv = moneyOr0(src.igv);
+  const exonerado = moneyOr0(src.exonerado);
+  const inafecto = moneyOr0(src.inafecto);
+  const otrosCargos = moneyOr0(src.otrosCargos);
+  const descuentoGlobal = moneyOr0(src.descuentoGlobal);
+  const ventaGratuita = moneyOr0(src.ventaGratuita);
+  const ventaExportacion = moneyOr0(src.ventaExportacion);
+  const otrosTributos = moneyOr0(src.otrosTributos);
+  const isc = moneyOr0(src.isc);
+  const icbper = moneyOr0(src.icbper);
+  const parsedBase = parseMoney(src.base);
+  const additives =
+    exonerado + inafecto + otrosCargos + ventaGratuita + ventaExportacion + otrosTributos + isc + icbper;
+  const base =
+    parsedBase !== null && parsedBase >= 0
+      ? parsedBase
+      : round2(Math.max(0, total - igv - additives + descuentoGlobal));
+  return {
+    base,
+    igv,
+    exonerado,
+    inafecto,
+    otrosCargos,
+    descuentoGlobal,
+    ventaGratuita,
+    ventaExportacion,
+    otrosTributos,
+    isc,
+    icbper,
+    total,
+  };
+}
+
+/** Sumatoria SUNAT (sin el importe total): gravado + no gravados + tributos + cargos − descuentos. */
+export function sumCashbackSunatParts(p: CashbackAmountParts): number {
+  return round2(
+    p.base +
+      p.igv +
+      p.exonerado +
+      p.inafecto +
+      p.otrosCargos +
+      p.ventaGratuita +
+      p.ventaExportacion +
+      p.otrosTributos +
+      p.isc +
+      p.icbper -
+      p.descuentoGlobal
+  );
+}
+
+/** ¿Hay conceptos opcionales distintos de 0? (abre el desplegable). */
+export function cashbackHasOptionalSunatParts(p: CashbackAmountParts): boolean {
+  return (
+    p.exonerado > 0 ||
+    p.inafecto > 0 ||
+    p.otrosCargos > 0 ||
+    p.descuentoGlobal > 0 ||
+    p.ventaGratuita > 0 ||
+    p.ventaExportacion > 0 ||
+    p.otrosTributos > 0 ||
+    p.isc > 0 ||
+    p.icbper > 0
+  );
+}
+
+/** IGV ≈ 18% o 10.5% de la base (tolerancia en soles, no solo ratio). */
+export function cashbackIgvRateLooksOk(base: number, igv: number): boolean {
+  if (base <= 0 || igv <= 0) return false;
+  const near = (rate: number) => Math.abs(igv - round2(base * rate)) <= 0.06;
+  return near(0.18) || near(0.105);
 }
 
 export function round2(n: number): number {
@@ -107,6 +229,23 @@ export function computeCashback(
   else amount = (igv * settings.pctIgv) / 100;
   if (settings.capAtIgv) amount = Math.min(amount, igv);
   return Math.max(0, round2(amount));
+}
+
+/**
+ * Monto a mostrar: persistido si ya hay cashback_monto; si no (en revisión/observada),
+ * estima con la regla vigente para que un cambio de reglas se vea al instante.
+ */
+export function displayCashbackAmount(
+  settings: Pick<CashbackSettings, 'calcMode' | 'pctIgv' | 'pctTotal' | 'flatAmount' | 'capAtIgv'>,
+  inv: { cashbackMonto: number | null; igv: number; total: number; estado: string }
+): { amount: number | null; estimated: boolean } {
+  if (inv.cashbackMonto !== null && inv.cashbackMonto !== undefined) {
+    return { amount: inv.cashbackMonto, estimated: false };
+  }
+  if (inv.estado === 'en_revision' || inv.estado === 'observada') {
+    return { amount: computeCashback(settings, inv.igv, inv.total), estimated: true };
+  }
+  return { amount: null, estimated: false };
 }
 
 export function describeCashbackRule(settings: CashbackSettings): string {
@@ -214,18 +353,35 @@ export function checkCashbackDraft(
     }
   }
 
-  const total = parseMoney(draft.total);
-  const igv = parseMoney(draft.igv);
-  if (total === null || total <= 0) errors.total = 'Ingresa el total.';
-  if (igv === null || igv <= 0) errors.igv = 'La factura debe tener IGV.';
-  if (total !== null && igv !== null && total > 0 && igv > 0) {
-    if (igv >= total) errors.igv = 'El IGV no puede ser mayor o igual al total.';
+  for (const key of [
+    'exonerado',
+    'inafecto',
+    'otrosCargos',
+    'descuentoGlobal',
+    'ventaGratuita',
+    'ventaExportacion',
+    'otrosTributos',
+    'isc',
+    'icbper',
+  ] as const) {
+    const raw = parseMoney(draft[key]);
+    if (raw !== null && raw < 0) errors[key] = 'No puede ser negativo.';
+  }
+  const parts = parseCashbackAmountParts(draft);
+  if (parts.total <= 0) errors.total = 'Ingresa el total.';
+  if (parts.igv <= 0) errors.igv = 'La factura debe tener IGV (solo el IGV genera cashback).';
+  if (parts.total > 0 && parts.igv > 0) {
+    if (parts.igv >= parts.total) errors.igv = 'El IGV no puede ser mayor o igual al total.';
     else {
-      const base = parseMoney(draft.base) ?? round2(total - igv);
-      const rate = base > 0 ? igv / base : 0;
-      const okRate = (rate >= 0.17 && rate <= 0.19) || (rate >= 0.095 && rate <= 0.105);
-      if (!okRate) {
-        warnings.push(`El IGV no parece 18% ni 10.5% de la base (${(rate * 100).toFixed(1)}%). Revisa los montos.`);
+      if (!cashbackIgvRateLooksOk(parts.base, parts.igv)) {
+        const ratePct = parts.base > 0 ? (parts.igv / parts.base) * 100 : 0;
+        warnings.push(
+          `El IGV no parece 18% ni 10.5% de la base (${ratePct.toFixed(1)}%). Revisa los montos.`
+        );
+      }
+      const suma = sumCashbackSunatParts(parts);
+      if (Math.abs(suma - parts.total) > 0.1) {
+        errors.total = `La sumatoria SUNAT (${suma.toFixed(2)}) debe coincidir con el importe total (${parts.total.toFixed(2)}).`;
       }
     }
   }

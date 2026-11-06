@@ -169,10 +169,17 @@ export function CashMovements({
   const adminTopupIncome = filteredTransactions
     .filter((t) => isAdminTopUpIncome(t))
     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-  const explicitIncomeTotal = filteredTransactions
-    .filter((t) => getPettyCashRowType(t) === "income")
+  /** Dotación ya viene en openingFundsTotal; no sumar otra vez como ingreso. */
+  const fundDeliveryIncomeTotal = filteredTransactions
+    .filter((t) => isFundDeliveryIncome(t))
     .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-  const otherIncomeTotal = Math.max(0, explicitIncomeTotal - replenishmentIncome - adminTopupIncome);
+  const explicitIncomeTotal = filteredTransactions
+    .filter((t) => getPettyCashRowType(t) === "income" && !isFundDeliveryIncome(t))
+    .reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
+  const otherIncomeTotal = Math.max(
+    0,
+    explicitIncomeTotal - replenishmentIncome - adminTopupIncome
+  );
 
   const totalAssignments = explicitIncomeTotal + openingFundsTotal;
 
@@ -301,7 +308,8 @@ export function CashMovements({
                                 ) : null}
                                 {explicitIncomeTotal > 0 ? (
                                     <p>
-                                        Ingresos registrados (reposición / refuerzos): {formatCurrencyEs(explicitIncomeTotal)}
+                                        Ingresos al saldo (reposición / refuerzos):{" "}
+                                        {formatCurrencyEs(explicitIncomeTotal)}
                                     </p>
                                 ) : null}
                                 {replenishmentIncome > 0 ? (
@@ -314,6 +322,12 @@ export function CashMovements({
                                 ) : null}
                                 {otherIncomeTotal > 0 ? (
                                     <p>— Otros ingresos: {formatCurrencyEs(otherIncomeTotal)}</p>
+                                ) : null}
+                                {fundDeliveryIncomeTotal > 0 ? (
+                                    <p className="italic">
+                                        Dotación en movimientos ({formatCurrencyEs(fundDeliveryIncomeTotal)}) ya
+                                        incluida en apertura; no se suma otra vez.
+                                    </p>
                                 ) : null}
                                 {totalAssignments === 0 ? (
                                     <p>Sin asignaciones con los filtros actuales (ni aperturas ni ingresos).</p>

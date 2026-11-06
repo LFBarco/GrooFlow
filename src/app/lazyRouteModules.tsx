@@ -14,14 +14,30 @@ function named<M extends Record<string, unknown>, K extends keyof M>(
         const key = 'grooflow_chunk_retry';
         if (!sessionStorage.getItem(key)) {
           sessionStorage.setItem(key, '1');
+          // Chunk 404 / deploy incompleto: una recarga limpia suele bastar tras publicar assets.
           window.location.reload();
+          // Evita que el boundary pinte un error mientras recarga.
+          return new Promise<M>(() => undefined);
         }
-        throw err;
+        throw err instanceof Error
+          ? err
+          : new Error(`No se pudo cargar el módulo «${String(exportName)}». Recarga forzada (Ctrl+F5).`);
       })
       .then((mod) => {
         sessionStorage.removeItem('grooflow_chunk_retry');
+        if (!mod || typeof mod !== 'object') {
+          throw new Error(
+            `Chunk vacío al cargar «${String(exportName)}». Suele ser caché o deploy incompleto: Ctrl+F5.`
+          );
+        }
+        const exported = mod[exportName];
+        if (!exported) {
+          throw new Error(
+            `Export «${String(exportName)}» no encontrado en el chunk. Publica de nuevo el frontend completo.`
+          );
+        }
         return {
-          default: mod[exportName] as M[K] & ComponentType<unknown>,
+          default: exported as M[K] & ComponentType<unknown>,
         };
       });
 }
@@ -109,6 +125,20 @@ const loadMarketingEventosModule = named(
   'MarketingEventosModule'
 );
 const loadCashbackModule = named(() => import('./components/cashback/CashbackModule'), 'CashbackModule');
+const loadDescuentosClinicaModule = named(
+  () => import('./components/descuentosClinica/DescuentosClinicaModule'),
+  'DescuentosClinicaModule'
+);
+const loadPostgradosModule = named(() => import('./components/postgrados/PostgradosModule'), 'PostgradosModule');
+const loadExtornosModule = named(() => import('./components/extornos/ExtornosModule'), 'ExtornosModule');
+const loadNominaDescuentosModule = named(
+  () => import('./components/nomina/NominaDescuentosModule'),
+  'NominaDescuentosModule'
+);
+const loadBancoFirmasModule = named(
+  () => import('./components/firmas/BancoFirmasModule'),
+  'BancoFirmasModule'
+);
 const loadTelefonosModule = named(() => import('./components/telefonos/TelefonosModule'), 'TelefonosModule');
 const loadRrhhModule = named(() => import('./components/rrhh/RrhhModule'), 'RrhhModule');
 const loadCatalogCrudPage = named(() => import('./components/rrhh/CatalogCrudPage'), 'CatalogCrudPage');
@@ -153,6 +183,11 @@ export const AccidentesModule = lazy(loadAccidentesModule);
 export const UniformesModule = lazy(loadUniformesModule);
 export const MarketingEventosModule = lazy(loadMarketingEventosModule);
 export const CashbackModule = lazy(loadCashbackModule);
+export const DescuentosClinicaModule = lazy(loadDescuentosClinicaModule);
+export const PostgradosModule = lazy(loadPostgradosModule);
+export const ExtornosModule = lazy(loadExtornosModule);
+export const NominaDescuentosModule = lazy(loadNominaDescuentosModule);
+export const BancoFirmasModule = lazy(loadBancoFirmasModule);
 export const TelefonosModule = lazy(loadTelefonosModule);
 export const RrhhModule = lazy(loadRrhhModule);
 export const CatalogCrudPage = lazy(loadCatalogCrudPage);
@@ -190,6 +225,11 @@ const VIEW_LOADERS: Record<ViewType, Array<() => Promise<unknown>>> = {
   uniformes: [loadUniformesModule],
   marketingEventos: [loadMarketingEventosModule],
   cashback: [loadCashbackModule],
+  descuentosClinica: [loadDescuentosClinicaModule],
+  postgrados: [loadPostgradosModule],
+  extornos: [loadExtornosModule],
+  nominaDescuentos: [loadNominaDescuentosModule],
+  bancoFirmas: [loadBancoFirmasModule],
   telefonos: [loadTelefonosModule],
   rrhh: [loadRrhhModule],
   rrhhAreas: [loadCatalogCrudPage],

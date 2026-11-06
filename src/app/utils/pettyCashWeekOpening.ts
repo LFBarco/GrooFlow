@@ -1,5 +1,6 @@
-import type { PettyCashFundDelivery, PettyCashWeekClosure } from '../types';
+import type { PettyCashFundDelivery, PettyCashTransaction, PettyCashWeekClosure } from '../types';
 import type { OpeningCarryUserState } from './pettyCashOpeningCarry';
+import { buildCustodianWeekChain, findWeekChainSnapshot } from './pettyCashWeekChain';
 import { getPreviousWeekKey, weekKeyMatches } from './pettyCashWeekKey';
 
 export type WeekOpeningBreakdown = {
@@ -49,8 +50,35 @@ export function getWeekOpeningBreakdown(
   closures: PettyCashWeekClosure[] | undefined,
   deliveries: PettyCashFundDelivery[] | undefined,
   defaultLimit: number,
-  openingCarry?: OpeningCarryUserState
+  openingCarry?: OpeningCarryUserState,
+  transactions?: PettyCashTransaction[]
 ): WeekOpeningBreakdown {
+  const hasOwnMovements = transactions?.some((t) => t.custodianId === custodianId);
+  if (hasOwnMovements && transactions) {
+    const chain = buildCustodianWeekChain({
+      custodianId,
+      transactions,
+      deliveries,
+      closures,
+      openingCarry,
+      focusWeek: String(weekStr),
+    });
+    const snap = findWeekChainSnapshot(chain, weekStr);
+    if (snap) {
+      const delivery = findFundDeliveryForWeek(custodianId, weekStr, deliveries);
+      return {
+        carryFromPrevious: snap.carryIn,
+        fundDeliveryAmount: snap.delivery,
+        configuredFundAmount: defaultLimit,
+        openingTotal: snap.opening,
+        deliveryPending: !delivery,
+        requiresFundDelivery: !snap.isFirst || !delivery,
+        isFirstWeek: false,
+        isPeriodOpeningWeek: snap.isFirst,
+      };
+    }
+  }
+
   const prevWeek = getPreviousWeekKey(String(weekStr));
   const delivery = findFundDeliveryForWeek(custodianId, weekStr, deliveries);
   const fundDeliveryAmount = delivery ? Math.max(0, Number(delivery.deliveredAmount) || 0) : 0;
@@ -112,7 +140,8 @@ export function getOpeningFundForWeek(
   closures: PettyCashWeekClosure[] | undefined,
   defaultLimit: number,
   deliveries?: PettyCashFundDelivery[] | undefined,
-  openingCarry?: OpeningCarryUserState
+  openingCarry?: OpeningCarryUserState,
+  transactions?: PettyCashTransaction[]
 ): number {
   return getWeekOpeningBreakdown(
     custodianId,
@@ -120,7 +149,8 @@ export function getOpeningFundForWeek(
     closures,
     deliveries,
     defaultLimit,
-    openingCarry
+    openingCarry,
+    transactions
   ).openingTotal;
 }
 

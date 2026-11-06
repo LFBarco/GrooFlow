@@ -20,6 +20,7 @@ import {
   formatPen,
   IGV_SHARE_OF_TOTAL,
   IGV_SHARE_OF_TOTAL_10_5,
+  parseCashbackAmountParts,
   parseMoney,
   parseSunatQr,
   round2,
@@ -34,9 +35,11 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Textarea } from '../ui/textarea';
 import { cn } from '../ui/utils';
+import { CashbackSunatAmounts, invoiceToAmountDraftFields } from './CashbackSunatAmounts';
 
 function draftFromInvoice(inv: CashbackInvoice): CashbackInvoiceDraft {
   return {
+    ...emptyCashbackDraft(),
     emisorRuc: inv.emisorRuc,
     emisorNombre: inv.emisorNombre ?? '',
     emisorEstado: inv.emisorEstado ?? '',
@@ -45,9 +48,7 @@ function draftFromInvoice(inv: CashbackInvoice): CashbackInvoiceDraft {
     serie: inv.serie,
     numero: inv.numero,
     fechaEmision: inv.fechaEmision,
-    base: inv.base.toFixed(2),
-    igv: inv.igv.toFixed(2),
-    total: inv.total.toFixed(2),
+    ...invoiceToAmountDraftFields(inv),
     compradorRuc: inv.compradorRuc ?? '',
     categoria: inv.categoria,
     motivo: inv.motivo,
@@ -168,10 +169,27 @@ export function CashbackInvoiceDialog({
   };
 
   const fillIgvFromTotal = (shareOfTotal: number = IGV_SHARE_OF_TOTAL) => {
-    const total = parseMoney(draft.total);
-    if (!total) return;
-    const igv = round2(total * shareOfTotal);
-    set({ igv: igv.toFixed(2), base: round2(total - igv).toFixed(2) });
+    const p = parseCashbackAmountParts(draft);
+    if (p.total <= 0) return;
+    // Porción con IGV = total − (otros conceptos) + descuentos.
+    const gravadoConIgv = round2(
+      p.total -
+        p.exonerado -
+        p.inafecto -
+        p.otrosCargos -
+        p.ventaGratuita -
+        p.ventaExportacion -
+        p.otrosTributos -
+        p.isc -
+        p.icbper +
+        p.descuentoGlobal
+    );
+    if (gravadoConIgv <= 0) {
+      toast.error('El valor gravado debe ser mayor a 0 tras restar los otros conceptos SUNAT.');
+      return;
+    }
+    const igv = round2(gravadoConIgv * shareOfTotal);
+    set({ igv: igv.toFixed(2), base: round2(gravadoConIgv - igv).toFixed(2) });
   };
 
   const submit = async () => {
@@ -287,44 +305,37 @@ export function CashbackInvoiceDialog({
               <Input type="date" value={draft.fechaEmision} onChange={(e) => set({ fechaEmision: e.target.value })} />
               {showError('fechaEmision') ? <p className="text-xs text-rose-600">{showError('fechaEmision')}</p> : null}
             </div>
-            <div className="space-y-1 sm:col-span-2">
-              <Label>Total (S/)</Label>
-              <Input
-                inputMode="decimal"
-                value={draft.total}
-                onChange={(e) => set({ total: e.target.value })}
-                onBlur={() => !draft.igv && fillIgvFromTotal()}
-                placeholder="0.00"
+            <div className="sm:col-span-6">
+              <CashbackSunatAmounts
+                values={draft}
+                onChange={(patch) => set(patch)}
+                errors={{
+                  total: showError('total') || undefined,
+                  igv: showError('igv') || undefined,
+                  exonerado: showError('exonerado') || undefined,
+                  inafecto: showError('inafecto') || undefined,
+                  otrosCargos: showError('otrosCargos') || undefined,
+                }}
+                igvActions={
+                  <span className="flex items-center gap-2 text-[11px] font-normal">
+                    <button
+                      type="button"
+                      className="text-sky-600 hover:underline"
+                      onClick={() => fillIgvFromTotal(IGV_SHARE_OF_TOTAL)}
+                    >
+                      Calcular 18%
+                    </button>
+                    <span className="text-muted-foreground">·</span>
+                    <button
+                      type="button"
+                      className="text-sky-600 hover:underline"
+                      onClick={() => fillIgvFromTotal(IGV_SHARE_OF_TOTAL_10_5)}
+                    >
+                      Calcular 10.5%
+                    </button>
+                  </span>
+                }
               />
-              {showError('total') ? <p className="text-xs text-rose-600">{showError('total')}</p> : null}
-            </div>
-            <div className="space-y-1 sm:col-span-2">
-              <Label className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <span>IGV (S/)</span>
-                <span className="flex items-center gap-2 text-[11px] font-normal">
-                  <button
-                    type="button"
-                    className="text-sky-600 hover:underline"
-                    onClick={() => fillIgvFromTotal(IGV_SHARE_OF_TOTAL)}
-                  >
-                    Calcular 18%
-                  </button>
-                  <span className="text-muted-foreground">·</span>
-                  <button
-                    type="button"
-                    className="text-sky-600 hover:underline"
-                    onClick={() => fillIgvFromTotal(IGV_SHARE_OF_TOTAL_10_5)}
-                  >
-                    Calcular 10.5%
-                  </button>
-                </span>
-              </Label>
-              <Input inputMode="decimal" value={draft.igv} onChange={(e) => set({ igv: e.target.value })} placeholder="0.00" />
-              {showError('igv') ? <p className="text-xs text-rose-600">{showError('igv')}</p> : null}
-            </div>
-            <div className="space-y-1 sm:col-span-2">
-              <Label>Base imponible</Label>
-              <Input inputMode="decimal" value={draft.base} onChange={(e) => set({ base: e.target.value })} placeholder="Total − IGV" />
             </div>
             <div className="space-y-1 sm:col-span-3">
               <Label>RUC de la empresa (adquirente)</Label>

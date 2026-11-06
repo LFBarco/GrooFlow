@@ -57,6 +57,7 @@ import {
     canConfirmPettyCashFundDelivery,
     ADMIN_FUND_TOPUP_CATEGORY,
     FUND_DELIVERY_CATEGORY,
+    getPettyCashRowType,
     isAdminTopUpIncome,
     isFundDeliveryIncome,
     isReplenishmentIncome,
@@ -382,10 +383,24 @@ export function PettyCashManager({
         return txs;
     }, [transactions, selectedCustodianId, canPickMultipleCustodians, sedeOptions]);
 
+    /** Historial completo del fondo. El saldo no se recorta por sede: si no, el arrastre se corta. */
+    const custodianFundTransactions = useMemo(
+        () =>
+            selectedCustodianId
+                ? transactions.filter((t) => t.custodianId === selectedCustodianId)
+                : [],
+        [transactions, selectedCustodianId]
+    );
+
     // Weekly Calculations
     const currentWeekExpenses = useMemo(() => {
         return custodianTransactions.filter((e) => weekKeyMatches(e.weekNumber, selectedWeek));
     }, [custodianTransactions, selectedWeek]);
+
+    const fundWeekTransactions = useMemo(
+        () => custodianFundTransactions.filter((e) => weekKeyMatches(e.weekNumber, selectedWeek)),
+        [custodianFundTransactions, selectedWeek]
+    );
 
     const breakdownCategoryKeys = useMemo(() => {
         const s = new Set<string>(categoryCatalog);
@@ -398,28 +413,42 @@ export function PettyCashManager({
     const validWeekTx = (t: PettyCashTransaction) =>
         t.status !== 'voided' && t.status !== 'rejected';
 
-    const weeklyExpenseTotal = currentWeekExpenses
-        .filter((t) => validWeekTx(t) && (t.type === 'expense' || !t.type))
+    /** Egresos activos (usa tipado normalizado; no borra ni altera filas guardadas). */
+    const weeklyExpenseTotal = fundWeekTransactions
+        .filter((t) => validWeekTx(t) && getPettyCashRowType(t) === 'expense')
         .reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
 
-    const weeklyIncomeTotal = currentWeekExpenses
-        .filter((t) => validWeekTx(t) && t.type === 'income')
+    /**
+     * Ingresos que sí mueven el saldo (reposiciones + refuerzos).
+     * La dotación semanal NO entra aquí: ya está en el fondo de apertura.
+     */
+    const weeklyIncomeTotal = fundWeekTransactions
+        .filter(
+            (t) =>
+                validWeekTx(t) &&
+                getPettyCashRowType(t) === 'income' &&
+                !isFundDeliveryIncome(t)
+        )
         .reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
+
+    const weeklyFundDeliveryIncome = fundWeekTransactions
+        .filter((t) => validWeekTx(t) && isFundDeliveryIncome(t))
+        .reduce((acc, t) => acc + (Number(t.amount) || 0), 0);
 
     const weeklyReplenishmentIncome = useMemo(
         () =>
-            currentWeekExpenses
+            fundWeekTransactions
                 .filter((t) => validWeekTx(t) && isReplenishmentIncome(t))
                 .reduce((acc, t) => acc + (Number(t.amount) || 0), 0),
-        [currentWeekExpenses]
+        [fundWeekTransactions]
     );
 
     const weeklyAdminTopupIncome = useMemo(
         () =>
-            currentWeekExpenses
+            fundWeekTransactions
                 .filter((t) => validWeekTx(t) && isAdminTopUpIncome(t))
                 .reduce((acc, t) => acc + (Number(t.amount) || 0), 0),
-        [currentWeekExpenses]
+        [fundWeekTransactions]
     );
 
     const weekOpening = useMemo(
@@ -430,9 +459,18 @@ export function PettyCashManager({
                 settings.weekClosures,
                 fundDeliveries,
                 currentLimit,
-                openingCarryState
+                openingCarryState,
+                custodianFundTransactions
             ),
-        [selectedCustodianId, selectedWeek, settings.weekClosures, fundDeliveries, currentLimit, openingCarryState]
+        [
+            selectedCustodianId,
+            selectedWeek,
+            settings.weekClosures,
+            fundDeliveries,
+            currentLimit,
+            openingCarryState,
+            custodianFundTransactions,
+        ]
     );
 
     const openingFundForWeek = weekOpening.openingTotal;
@@ -444,7 +482,7 @@ export function PettyCashManager({
     const currentBalance = useMemo(
         () =>
             getPettyCashWeekBalance(
-                transactions,
+                custodianFundTransactions,
                 selectedCustodianId,
                 String(selectedWeek),
                 settings.weekClosures,
@@ -453,7 +491,7 @@ export function PettyCashManager({
                 openingCarryState
             ),
         [
-            transactions,
+            custodianFundTransactions,
             selectedCustodianId,
             selectedWeek,
             settings.weekClosures,
@@ -479,8 +517,8 @@ export function PettyCashManager({
     );
 
     const allMovementsAuditedApproved = useMemo(
-        () => allPettyCashWeekMovementsApproved(currentWeekExpenses),
-        [currentWeekExpenses]
+        () => allPettyCashWeekMovementsApproved(fundWeekTransactions),
+        [fundWeekTransactions]
     );
 
     const hasPendingAudit = useMemo(
@@ -1167,6 +1205,10 @@ export function PettyCashManager({
                   }
                 : {}),
         };
+        const deliveryLocation =
+            (selectedCustodian?.location || '').trim() ||
+            selectedCustodian?.sedes?.find((s) => (s || '').trim())?.trim() ||
+            (sedeOptions[0] || 'Principal');
         const incomeRow: PettyCashTransaction = {
             id: `pc-fd-${Date.now()}`,
             date: new Date(),
@@ -1179,6 +1221,7 @@ export function PettyCashManager({
             category: FUND_DELIVERY_CATEGORY,
             requester: currentUser.name,
             custodianId: selectedCustodianId,
+            location: deliveryLocation,
             status: 'approved',
             weekNumber: String(selectedWeek),
         };
@@ -1226,7 +1269,9 @@ export function PettyCashManager({
             `Auditoría: todos los movimientos vigentes están aprobados.\n\n` +
             `Fondo de apertura: ${formatCurrencyEs(openingFundForWeek)}\n` +
             `Gastos: ${formatCurrencyEs(weeklyExpenseTotal)}\n` +
-            (weeklyIncomeTotal > 0 ? `Reposiciones: ${formatCurrencyEs(weeklyIncomeTotal)}\n` : '') +
+            (weeklyIncomeTotal > 0
+                ? `Reposiciones/refuerzos: ${formatCurrencyEs(weeklyIncomeTotal)}\n`
+                : '') +
             `Saldo al cierre: ${formatCurrencyEs(closing)}\n` +
             (carried > 0
                 ? `Arrastre a la semana siguiente: ${formatCurrencyEs(carried)}.\nLa dotación fija (${formatCurrencyEs(currentLimit)}) la confirmará auditoría al entregar el efectivo.`
@@ -1376,7 +1421,7 @@ export function PettyCashManager({
                               (e) =>
                                   e.category === catKey &&
                                   validWeekTx(e) &&
-                                  (e.type === 'expense' || !e.type)
+                                  getPettyCashRowType(e) === 'expense'
                           )
                           .reduce((acc, curr) => acc + curr.amount, 0);
                       if (catTotal === 0) return '';
@@ -1713,7 +1758,7 @@ ${signatures}
                             {weeklyIncomeTotal > 0 ? (
                                 <div className="space-y-1 text-xs">
                                     <div className="flex items-center justify-between gap-2 text-emerald-600">
-                                        <span>Total ingresos al fondo</span>
+                                        <span>Ingresos que suman al saldo</span>
                                         <span className="font-semibold tabular-nums">
                                             + {formatCurrencyEs(weeklyIncomeTotal)}
                                         </span>
@@ -1733,9 +1778,15 @@ ${signatures}
                                 </div>
                             ) : (
                                 <span className="text-xs text-muted-foreground">
-                                    Sin ingresos al fondo en la semana.
+                                    Sin reposiciones ni refuerzos en la semana.
                                 </span>
                             )}
+                            {weeklyFundDeliveryIncome > 0 ? (
+                                <p className="text-[11px] text-muted-foreground leading-snug">
+                                    Dotación registrada ({formatCurrencyEs(weeklyFundDeliveryIncome)}) ya incluida en el fondo de
+                                    apertura; no se vuelve a sumar aquí.
+                                </p>
+                            ) : null}
                             <div className="text-xs pt-1">
                                 {currentWeekExpenses.length} movimiento
                                 {currentWeekExpenses.length === 1 ? '' : 's'} en el periodo
@@ -1932,7 +1983,7 @@ ${signatures}
                                                 : expense.providerName?.trim() ||
                                                   expense.requester ||
                                                   '—';
-                                            const isIncome = expense.type === 'income';
+                                            const isIncome = getPettyCashRowType(expense) === 'income';
                                             const isVoidedOrRejected =
                                                 expense.status === 'voided' || expense.status === 'rejected';
                                             const canRowActions =
@@ -2210,7 +2261,7 @@ ${signatures}
                                                     (e) =>
                                                         e.category === catKey &&
                                                         validWeekTx(e) &&
-                                                        (e.type === 'expense' || !e.type)
+                                                        getPettyCashRowType(e) === 'expense'
                                                 )
                                                 .reduce((acc, curr) => acc + curr.amount, 0);
                                             

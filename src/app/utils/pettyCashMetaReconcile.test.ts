@@ -214,4 +214,64 @@ describe('pettyCashMetaReconcile', () => {
     expect(out.fundDeliveries).toHaveLength(1);
     expect(out.fundDeliveries[0]?.id).toBe('d-real');
   });
+
+  it('recalcula un cierre automático que repitió el arrastre inicial tras una semana sin dotación', () => {
+    const transactions: PettyCashTransaction[] = [
+      expenseTx('e6', 1293.31),
+      fundDeliveryTx({ id: 'fd7', amount: 1000, weekNumber: '2026-W07', date: new Date('2026-02-15') }),
+      expenseTx('e7', 915.89),
+    ];
+    transactions[0] = { ...transactions[0], weekNumber: '2026-W06', date: new Date('2026-02-08') };
+    transactions[2] = { ...transactions[2], weekNumber: '2026-W07', date: new Date('2026-02-16') };
+
+    const out = reconcilePettyCashMeta({
+      meta: {
+        weekClosures: [
+          {
+            id: 'pcw-w06',
+            custodianId: IRIS_ID,
+            weekNumber: '2026-W06',
+            closedAt: '2026-11-05',
+            openingFund: 1509.72,
+            expensesTotal: 1293.31,
+            closingBalance: 216.41,
+            carriedForward: 216.41,
+          },
+          {
+            id: 'recon-cl-iris-quintero-2026-W07',
+            custodianId: IRIS_ID,
+            weekNumber: '2026-W07',
+            closedAt: '2026-10-20',
+            openingFund: 1555.01,
+            expensesTotal: 915.89,
+            closingBalance: 639.12,
+            carriedForward: 639.12,
+          },
+        ],
+        weekPreClosures: [],
+        fundDeliveries: [
+          {
+            id: 'recon-fd-fd7',
+            custodianId: IRIS_ID,
+            weekNumber: '2026-W07',
+            configuredAmount: 1000,
+            deliveredAmount: 1000,
+            deliveredAt: '2026-02-15',
+            deliveredByUserId: 'system-reconcile',
+            isPeriodOpening: true,
+            openingCarryAmount: 555.01,
+          },
+        ],
+      },
+      transactions,
+      users: [{ ...irisWithOpeningCarry, pettyCashLimit: 1000 }],
+      globalFundLimit: 1000,
+    });
+
+    const week7 = out.weekClosures.find((c) => c.weekNumber === '2026-W07');
+    expect(week7?.openingFund).toBeCloseTo(1216.41, 2);
+    expect(week7?.carriedForward).toBeCloseTo(300.52, 2);
+    const week6 = out.weekClosures.find((c) => c.id === 'pcw-w06');
+    expect(week6?.carriedForward).toBeCloseTo(216.41, 2);
+  });
 });

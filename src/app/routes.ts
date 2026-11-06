@@ -32,6 +32,11 @@ export type ViewType =
   | 'uniformes'
   | 'marketingEventos'
   | 'cashback'
+  | 'descuentosClinica'
+  | 'postgrados'
+  | 'extornos'
+  | 'nominaDescuentos'
+  | 'bancoFirmas'
   | 'telefonos'
   | 'rrhh'
   | 'rrhhAreas'
@@ -86,6 +91,11 @@ export const VIEW_TO_PATH: Record<ViewType, string> = {
   uniformes: '/entrega-uniformes',
   marketingEventos: '/marketing-eventos',
   cashback: '/cashback',
+  descuentosClinica: '/descuentos-clinica',
+  postgrados: '/postgrados',
+  extornos: '/extornos',
+  nominaDescuentos: '/descuentos-nomina',
+  bancoFirmas: '/banco-firmas',
   telefonos: '/directorio-telefonico',
   rrhh: '/recursos-humanos',
   rrhhAreas: '/catalogo/areas',
@@ -160,6 +170,11 @@ export const VIEW_REQUIRED_MODULE: Record<ViewType, string> = {
   uniformes: 'Entrega de Uniformes',
   marketingEventos: 'Marketing Eventos',
   cashback: 'Cashback',
+  descuentosClinica: 'Descuentos Clínica',
+  postgrados: 'Postgrados',
+  extornos: 'Extornos',
+  nominaDescuentos: 'Descuentos Nómina',
+  bancoFirmas: 'Banco de Firmas',
   telefonos: 'Directorio Telefónico',
   rrhh: 'Recursos Humanos',
   rrhhAreas: 'Catálogo Áreas',
@@ -202,6 +217,11 @@ export const VIEW_REDIRECT_PRIORITY: ViewType[] = [
   'uniformes',
   'marketingEventos',
   'cashback',
+  'descuentosClinica',
+  'postgrados',
+  'extornos',
+  'nominaDescuentos',
+  'bancoFirmas',
   'telefonos',
   'rrhh',
   'rrhhAreas',

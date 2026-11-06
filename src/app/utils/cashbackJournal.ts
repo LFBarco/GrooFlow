@@ -50,10 +50,15 @@ export function buildCashbackInvoiceJournal(
   if (!creditCode) warnings.push('Falta configurar «Cashback: contrapartida de facturas» en Contabilidad → Plan de cuentas.');
 
   const memo = `${inv.serie}-${inv.numero} ${(inv.emisorNombre || inv.emisorRuc).slice(0, 40)}`.trim();
-  const base = inv.base > 0 ? inv.base : r2(inv.total - inv.igv);
+  const exo = Math.max(0, inv.exonerado ?? 0);
+  const ina = Math.max(0, inv.inafecto ?? 0);
+  const base =
+    inv.base > 0 ? inv.base : r2(Math.max(0, inv.total - inv.igv - exo - ina));
+  /** Gasto = base gravada + op. exonerada + op. inafecta (sin IGV). */
+  const gasto = r2(base + exo + ina);
   const lines: JournalLine[] = [];
-  if (expenseCode && base > 0.009) {
-    lines.push({ accountCode: expenseCode, accountName: accountName(chart, expenseCode), debit: r2(base), credit: 0, memo });
+  if (expenseCode && gasto > 0.009) {
+    lines.push({ accountCode: expenseCode, accountName: accountName(chart, expenseCode), debit: r2(gasto), credit: 0, memo });
   }
   if (igvCode && inv.igv > 0.009) {
     lines.push({ accountCode: igvCode, accountName: accountName(chart, igvCode), debit: r2(inv.igv), credit: 0, memo: `IGV ${memo}` });

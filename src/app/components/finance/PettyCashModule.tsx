@@ -429,7 +429,8 @@ export function PettyCashModule({
             settings.weekClosures,
             fundDeliveries,
             limit,
-            openingCarry
+            openingCarry,
+            transactions
         );
         if (isPettyCashWeekClosedForCustodian(expenseCustodian.id, w, settings.weekClosures)) {
             return { closed: true as const, balance: 0, weekLabel: w, deliveryPending: false, carryOnly: 0 };

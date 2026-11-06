@@ -308,6 +308,31 @@ class RestKVRepository implements IKVRepository {
           }
           if (Array.isArray(fresh.value) && Array.isArray(payload)) {
             payload = mergeKvListPreferLocal(fresh.value, payload);
+          } else if (
+            key === 'settings:system' &&
+            fresh.value &&
+            typeof fresh.value === 'object' &&
+            !Array.isArray(fresh.value) &&
+            payload &&
+            typeof payload === 'object' &&
+            !Array.isArray(payload)
+          ) {
+            // Conservar enlaces contables locales tras 409 (poll/otra pestaña).
+            const remote = fresh.value as Record<string, unknown>;
+            const local = payload as Record<string, unknown>;
+            const remoteAcc =
+              remote.accounting && typeof remote.accounting === 'object'
+                ? (remote.accounting as Record<string, unknown>)
+                : {};
+            const localAcc =
+              local.accounting && typeof local.accounting === 'object'
+                ? (local.accounting as Record<string, unknown>)
+                : {};
+            payload = {
+              ...remote,
+              ...local,
+              accounting: { ...remoteAcc, ...localAcc },
+            };
           }
         } catch {
           /* reintentar con la revisión actualizada si el GET falló a medias */

@@ -4,7 +4,13 @@ import { toast } from 'sonner';
 
 import type { CashbackInvoice, CashbackMeResponse } from '../../types/cashback';
 import { deleteCashbackInvoice } from '../../utils/cashbackApi';
-import { categoryLabel, describeCashbackRule, formatPen, periodLabel } from '../../utils/cashbackRules';
+import {
+  categoryLabel,
+  describeCashbackRule,
+  displayCashbackAmount,
+  formatPen,
+  periodLabel,
+} from '../../utils/cashbackRules';
 import { appConfirm } from '../ui/app-dialog';
 import { Button } from '../ui/button';
 import { Card, CardContent } from '../ui/card';
@@ -151,10 +157,19 @@ export function CashbackMyInvoices({ data, onNew, onEdit, onChanged }: Props) {
                       ) : null}
                     </div>
                     <div className="text-right">
-                      <p className="text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                        {inv.cashbackMonto !== null ? formatPen(inv.cashbackMonto) : '—'}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">cashback</p>
+                      {(() => {
+                        const cb = displayCashbackAmount(settings, inv);
+                        return (
+                          <>
+                            <p className="text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                              {cb.amount !== null ? formatPen(cb.amount) : '—'}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {cb.estimated ? 'estimado' : 'cashback'}
+                            </p>
+                          </>
+                        );
+                      })()}
                     </div>
                     <div className="flex gap-1">
                       {inv.hasPhoto ? (

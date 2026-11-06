@@ -71,7 +71,28 @@ describe('canWriteKvKey', () => {
     ).toBe(false);
   });
 
-  it('sigue bloqueando settings:system / settings:rrhh / data:sedes a no-admin', () => {
+  it('permite settings:system a Contabilidad con escritura; bloquea Configuración/rrhh/sedes', () => {
+    expect(
+      canWriteKvKey('settings:system', {
+        isSuperAdmin: false,
+        permissions: { Contabilidad: true },
+        menuActions: null,
+      })
+    ).toBe(true);
+    expect(
+      canWriteKvKey('settings:system', {
+        isSuperAdmin: false,
+        permissions: { Contabilidad: true },
+        menuActions: { Contabilidad: { ver: true, editar: true } },
+      })
+    ).toBe(true);
+    expect(
+      canWriteKvKey('settings:system', {
+        isSuperAdmin: false,
+        permissions: { Contabilidad: true },
+        menuActions: { Contabilidad: { ver: true } },
+      })
+    ).toBe(false);
     const perms = { Asistencia: true, Configuración: true, 'Recursos Humanos': true };
     expect(
       canWriteKvKey('settings:system', { isSuperAdmin: false, permissions: perms })

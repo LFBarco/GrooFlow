@@ -10,8 +10,9 @@ import { CashbackInvoiceDialog } from './CashbackInvoiceDialog';
 import { CashbackJournalPanel } from './CashbackJournalPanel';
 import { CashbackLiquidationPanel } from './CashbackLiquidationPanel';
 import { CashbackMyInvoices } from './CashbackMyInvoices';
+import { CashbackPeopleDetailPanel } from './CashbackPeopleDetailPanel';
 import { CashbackReportsPanel } from './CashbackReportsPanel';
-import { CashbackReviewPanel } from './CashbackReviewPanel';
+import { CashbackReviewDialog, CashbackReviewPanel } from './CashbackReviewPanel';
 import { CashbackSettingsPanel } from './CashbackSettingsPanel';
 
 type Props = {
@@ -25,6 +26,7 @@ export function CashbackModule({ chartOfAccounts = [], accountingLinks = {} }: P
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<CashbackInvoice | null>(null);
+  const [reviewing, setReviewing] = useState<CashbackInvoice | null>(null);
   const [tab, setTab] = useState('mis');
 
   const load = useCallback(async () => {
@@ -63,8 +65,11 @@ export function CashbackModule({ chartOfAccounts = [], accountingLinks = {} }: P
 
   const { capabilities, settings } = data;
   const canReviewTeam = capabilities.review || capabilities.configure;
+  const canReview = capabilities.review || capabilities.configure;
+  const canExport = capabilities.export || capabilities.configure;
   const canSeeReports = canReviewTeam || capabilities.export;
   const canSeeJournal = canSeeReports;
+  const globalExpenseAccount = (accountingLinks.cashbackExpenseAccountCode || '').trim();
   const setSettings = (next: CashbackSettings) => setData((d) => (d ? { ...d, settings: next } : d));
 
   return (
@@ -104,6 +109,12 @@ export function CashbackModule({ chartOfAccounts = [], accountingLinks = {} }: P
               </TabsTrigger>
             ) : null}
             {canReviewTeam ? (
+              <TabsTrigger value="personas" className="shrink-0">
+                <span className="sm:hidden">Personas</span>
+                <span className="hidden sm:inline">Por persona</span>
+              </TabsTrigger>
+            ) : null}
+            {canReviewTeam ? (
               <TabsTrigger value="liquidacion" className="shrink-0">
                 <span className="sm:hidden">Saldos</span>
                 <span className="hidden sm:inline">Saldos y liquidación</span>
@@ -135,8 +146,21 @@ export function CashbackModule({ chartOfAccounts = [], accountingLinks = {} }: P
               settings={settings}
               chartOfAccounts={chartOfAccounts}
               accountingLinks={accountingLinks}
-              canReview={capabilities.review}
-              canExport={capabilities.export || capabilities.configure}
+              canReview={canReview}
+              canExport={canExport}
+              onChanged={() => void load()}
+            />
+          </TabsContent>
+        ) : null}
+        {canReviewTeam ? (
+          <TabsContent value="personas" className="mt-4">
+            <CashbackPeopleDetailPanel
+              settings={settings}
+              chartOfAccounts={chartOfAccounts}
+              accountingLinks={accountingLinks}
+              canReview={canReview}
+              canExport={canExport}
+              onEditInvoice={setReviewing}
               onChanged={() => void load()}
             />
           </TabsContent>
@@ -148,7 +172,7 @@ export function CashbackModule({ chartOfAccounts = [], accountingLinks = {} }: P
         ) : null}
         {canSeeReports ? (
           <TabsContent value="reportes" className="mt-4">
-            <CashbackReportsPanel settings={settings} canExport={capabilities.export || capabilities.configure} />
+            <CashbackReportsPanel settings={settings} canExport={canExport} />
           </TabsContent>
         ) : null}
         {canSeeJournal ? (
@@ -158,7 +182,13 @@ export function CashbackModule({ chartOfAccounts = [], accountingLinks = {} }: P
         ) : null}
         {capabilities.configure ? (
           <TabsContent value="config" className="mt-4">
-            <CashbackSettingsPanel settings={settings} onSaved={setSettings} />
+            <CashbackSettingsPanel
+              settings={settings}
+              onSaved={(next) => {
+                setSettings(next);
+                void load();
+              }}
+            />
           </TabsContent>
         ) : null}
       </Tabs>
@@ -171,6 +201,20 @@ export function CashbackModule({ chartOfAccounts = [], accountingLinks = {} }: P
         editing={editing}
         onSaved={() => void load()}
       />
+
+      {reviewing ? (
+        <CashbackReviewDialog
+          invoice={reviewing}
+          settings={settings}
+          chartOfAccounts={chartOfAccounts}
+          globalExpenseAccount={globalExpenseAccount}
+          onClose={() => setReviewing(null)}
+          onReviewed={() => {
+            setReviewing(null);
+            void load();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
