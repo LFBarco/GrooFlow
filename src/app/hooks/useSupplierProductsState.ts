@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { SupplierProductsSettings } from '../types/supplierProducts';
+import { api } from '../services/api';
 import { repository } from '../services/repository';
+import { useKvKeyCrossTab } from './useKvKeyCrossTab';
 import {
   SUPPLIER_PRODUCTS_KV_KEY,
   mergeSupplierProductsSettings,
@@ -37,7 +39,8 @@ export function useSupplierProductsState(canEdit = true) {
   const persistNow = useCallback(async (next: SupplierProductsSettings, message?: string) => {
     setSaving(true);
     try {
-      await repository.kv.set(SUPPLIER_PRODUCTS_KV_KEY, next);
+      // api.saveKey: reintentos de red + aviso inmediato a otras pestañas (BroadcastChannel).
+      if (!(await api.saveKey(SUPPLIER_PRODUCTS_KV_KEY, next))) throw new Error('saveKey');
       if (message) toast.success(message);
       return true;
     } catch {
@@ -58,12 +61,19 @@ export function useSupplierProductsState(canEdit = true) {
         const next = updater(prev);
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
+          saveTimerRef.current = null;
           void persistNow(next, message);
         }, 350);
         return next;
       });
     },
     [canEdit, persistNow]
+  );
+
+  useKvKeyCrossTab<SupplierProductsSettings>(
+    SUPPLIER_PRODUCTS_KV_KEY,
+    (value) => setSettings(mergeSupplierProductsSettings(value)),
+    () => saving || saveTimerRef.current !== null
   );
 
   return { settings, loading, saving, updateSettings, persistNow };

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import * as XLSX from "xlsx";
 import { Transaction } from "../../types";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -129,7 +128,7 @@ export function RecentTransactions({ transactions, bankAccounts = [], isLoading 
     setSelectedIds(new Set());
   };
 
-  const exportTransactionsExcel = () => {
+  const exportTransactionsExcel = async () => {
     if (transactions.length === 0) {
       toast.error('No hay transacciones para exportar.');
       return;
@@ -160,6 +159,8 @@ export function RecentTransactions({ transactions, bankAccounts = [], isLoading 
       t.operation || '',
       t.reference || '',
     ]);
+    // xlsx (~424 KB) se descarga solo al exportar, no al abrir el dashboard.
+    const XLSX = await import('xlsx');
     const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Transacciones');
@@ -206,7 +207,7 @@ export function RecentTransactions({ transactions, bankAccounts = [], isLoading 
           <Button
             variant="outline"
             size="sm"
-            onClick={exportTransactionsExcel}
+            onClick={() => void exportTransactionsExcel()}
             className="border-white/15"
           >
             <FileSpreadsheet className="mr-2 h-4 w-4" />

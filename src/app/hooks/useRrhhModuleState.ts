@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { RrhhSettings } from '../types/rrhh';
+import { api } from '../services/api';
 import { repository } from '../services/repository';
+import { useKvKeyCrossTab } from './useKvKeyCrossTab';
 import { RRHH_SETTINGS_KV_KEY, mergeRrhhSettings } from '../utils/rrhhData';
 
 export function useRrhhModuleState(canEdit: boolean) {
@@ -33,7 +35,8 @@ export function useRrhhModuleState(canEdit: boolean) {
     setSaving(true);
     try {
       const payload: RrhhSettings = { ...next, employees: [] };
-      await repository.kv.set(RRHH_SETTINGS_KV_KEY, payload);
+      // api.saveKey: reintentos de red + aviso inmediato a otras pestañas (BroadcastChannel).
+      if (!(await api.saveKey(RRHH_SETTINGS_KV_KEY, payload))) throw new Error('saveKey');
       if (message) toast.success(message);
       return true;
     } catch {
@@ -54,12 +57,19 @@ export function useRrhhModuleState(canEdit: boolean) {
         const next = updater(prev);
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
+          saveTimerRef.current = null;
           void persistNow(next, message);
         }, 400);
         return next;
       });
     },
     [canEdit, persistNow]
+  );
+
+  useKvKeyCrossTab<RrhhSettings>(
+    RRHH_SETTINGS_KV_KEY,
+    (value) => setSettings((prev) => ({ ...mergeRrhhSettings(value), employees: prev.employees })),
+    () => saving || saveTimerRef.current !== null
   );
 
   return { settings, loading, saving, updateSettings, persistNow };

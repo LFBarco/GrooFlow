@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import type { MarketingEventosSettings } from '../types/marketingEventos';
+import { api } from '../services/api';
 import { repository } from '../services/repository';
+import { useKvKeyCrossTab } from './useKvKeyCrossTab';
 import {
   MARKETING_EVENTOS_SETTINGS_KV_KEY,
   mergeMarketingEventosSettings,
@@ -39,7 +41,8 @@ export function useMarketingEventosModuleState(canEdit: boolean) {
   const persistNow = useCallback(async (next: MarketingEventosSettings, message?: string) => {
     setSaving(true);
     try {
-      await repository.kv.set(MARKETING_EVENTOS_SETTINGS_KV_KEY, next);
+      // api.saveKey: reintentos de red + aviso inmediato a otras pestañas (BroadcastChannel).
+      if (!(await api.saveKey(MARKETING_EVENTOS_SETTINGS_KV_KEY, next))) throw new Error('saveKey');
       if (message) toast.success(message);
       return true;
     } catch {
@@ -60,12 +63,19 @@ export function useMarketingEventosModuleState(canEdit: boolean) {
         const next = updater(prev);
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
+          saveTimerRef.current = null;
           void persistNow(next, message);
         }, 400);
         return next;
       });
     },
     [canEdit, persistNow]
+  );
+
+  useKvKeyCrossTab<MarketingEventosSettings>(
+    MARKETING_EVENTOS_SETTINGS_KV_KEY,
+    (value) => setSettings(mergeMarketingEventosSettings(value)),
+    () => saving || saveTimerRef.current !== null
   );
 
   return { settings, loading, saving, updateSettings, persistNow };

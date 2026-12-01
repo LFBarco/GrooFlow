@@ -9,6 +9,7 @@ import type {
   AuthUser,
 } from '../types';
 import { getGrooflowApiBase, getGrooflowToken, setGrooflowToken } from './apiBase';
+import { clearSensitiveLocalData } from '../../utils/clearSensitiveLocalData';
 
 type AuthListener = (user: AuthUser | null) => void;
 
@@ -311,6 +312,8 @@ class RestAuthRepository implements IAuthRepository {
   async signOut(): Promise<void> {
     const token = getGrooflowToken();
     setGrooflowToken('');
+    // Cachés de Buk/RRHH, perfil y copia local del KV: no deben quedar para el siguiente usuario de la PC.
+    clearSensitiveLocalData();
     notify(null);
     if (!token) return;
     try {

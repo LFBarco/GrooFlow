@@ -4,7 +4,9 @@ import { toast } from 'sonner';
 import type { AsistenciaSettings } from '../types/asistencia';
 import type { User } from '../types';
 import type { TurnosSettings } from '../types/turnos';
+import { api } from '../services/api';
 import { repository } from '../services/repository';
+import { useKvKeyCrossTab } from './useKvKeyCrossTab';
 import {
   TURNOS_SETTINGS_KV_KEY,
   buildRosterFromSources,
@@ -83,7 +85,8 @@ export function useTurnosModuleState(input: {
   const persistNow = useCallback(async (next: TurnosSettings, message?: string) => {
     setSaving(true);
     try {
-      await repository.kv.set(TURNOS_SETTINGS_KV_KEY, next);
+      // api.saveKey: reintentos de red + aviso inmediato a otras pestañas (BroadcastChannel).
+      if (!(await api.saveKey(TURNOS_SETTINGS_KV_KEY, next))) throw new Error('saveKey');
       latestRef.current = next;
       if (message) toast.success(message);
       return true;
@@ -105,6 +108,7 @@ export function useTurnosModuleState(input: {
         const next = updater(prev);
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
+          saveTimerRef.current = null;
           void persistNow(next, message);
         }, 400);
         return next;
@@ -119,6 +123,16 @@ export function useTurnosModuleState(input: {
       'Personal sincronizado desde organigrama (maestro Buk.pe).'
     );
   }, [rebuildRoster, updateSettings]);
+
+  useKvKeyCrossTab<TurnosSettings>(
+    TURNOS_SETTINGS_KV_KEY,
+    (value) => {
+      const merged = mergeTurnosSettings(value);
+      turnosRawRef.current = merged;
+      setSettings(builtOnceRef.current ? rebuildRoster(merged) : merged);
+    },
+    () => saving || saveTimerRef.current !== null
+  );
 
   return {
     settings,
