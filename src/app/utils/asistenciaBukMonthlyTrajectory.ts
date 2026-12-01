@@ -12,7 +12,8 @@ import {
 import { asistenciaRutMatchKey, asistenciaRutsMatch } from './asistenciaRut';
 import { filterBukRecordsForSedeDate, getSedeProfile, staffForSede } from './asistenciaStaff';
 
-export type BukMonthlyDayCell = 'present' | 'absent' | 'future';
+/** present = entrada+salida; partial = solo entrada; absent = sin marca; future = día futuro */
+export type BukMonthlyDayCell = 'present' | 'partial' | 'absent' | 'future';
 
 export type BukMonthlyDayHeader = {
   day: number;
@@ -29,6 +30,7 @@ export type BukMonthlyTrajectoryRow = {
   days: BukMonthlyDayCell[];
   lateMinutesTotal: number;
   daysPresent: number;
+  daysPartial: number;
   daysAbsent: number;
 };
 
@@ -79,17 +81,20 @@ function dayCellFor(
   day: number,
   year: number,
   monthIndex: number,
-  marked: boolean,
+  status: 'present' | 'partial' | 'none',
   today: Date
 ): BukMonthlyDayCell {
   const cellDate = startOfDay(new Date(year, monthIndex, day));
   if (isAfter(cellDate, startOfDay(today))) return 'future';
-  return marked ? 'present' : 'absent';
+  if (status === 'present') return 'present';
+  if (status === 'partial') return 'partial';
+  return 'absent';
 }
 
 /**
  * Trayectoria mensual de marcaciones por persona (sede + mes de `date`).
- * ✓ = jornada completa (entrada + salida) ese día, como en el reporte Buk.
+ * ✓ = jornada completa (entrada + salida).
+ * ◐ = solo entrada (presente parcial; no contar como ausente).
  * Las marcaciones se buscan por RUT en todo el dataset (no se pierden por filtro de sede/huellero).
  */
 export function buildBukMonthlyTrajectory(input: {
@@ -110,10 +115,11 @@ export function buildBukMonthlyTrajectory(input: {
   const monthLabel = format(startOfMonth(input.date), 'MMMM yyyy', { locale: es });
   const dayHeaders = buildMonthDayHeaders(year, monthIndex, daysInMonth);
 
+  type DayMark = 'present' | 'partial' | 'none';
   type Acc = {
     rut: string;
     fullName: string;
-    marked: boolean[];
+    marked: DayMark[];
     lateMinutes: number;
   };
   const byRut = new Map<string, Acc>();
@@ -131,7 +137,7 @@ export function buildBukMonthlyTrajectory(input: {
     byRut.set(key, {
       rut: rutRaw.trim() || key,
       fullName: fullName.trim() || key,
-      marked: Array.from({ length: daysInMonth }, () => false),
+      marked: Array.from({ length: daysInMonth }, () => 'none' as DayMark),
       lateMinutes: 0,
     });
   };
@@ -154,7 +160,7 @@ export function buildBukMonthlyTrajectory(input: {
     }
   }
 
-  // Marcas por RUT+día en TODOS los registros (✓ = entrada + salida, como reporte Buk).
+  // Marcas por RUT+día en TODOS los registros.
   for (const [key, acc] of byRut) {
     for (let day = 1; day <= daysInMonth; day++) {
       const dayDate = new Date(year, monthIndex, day, 12, 0, 0);
@@ -162,8 +168,13 @@ export function buildBukMonthlyTrajectory(input: {
         (r) =>
           isRecordOnDate(r, dayDate) && asistenciaRutsMatch(key, r.rut_trabajador)
       );
-      if (!hasBukJornadaCompletaInRecords(dayRecords, dayDate)) continue;
-      acc.marked[day - 1] = true;
+      if (hasBukJornadaCompletaInRecords(dayRecords, dayDate)) {
+        acc.marked[day - 1] = 'present';
+      } else if (dayRecords.some((r) => hasBukEntradaMarcada(r))) {
+        acc.marked[day - 1] = 'partial';
+      } else {
+        continue;
+      }
       const entradaRec = dayRecords.find((r) => hasBukEntradaMarcada(r));
       if (entradaRec) {
         acc.lateMinutes += resolveBukEntryLateMinutes(entradaRec, profile);
@@ -183,6 +194,7 @@ export function buildBukMonthlyTrajectory(input: {
         days,
         lateMinutesTotal: acc.lateMinutes,
         daysPresent: days.filter((d) => d === 'present').length,
+        daysPartial: days.filter((d) => d === 'partial').length,
         daysAbsent: days.filter((d) => d === 'absent').length,
       };
     })

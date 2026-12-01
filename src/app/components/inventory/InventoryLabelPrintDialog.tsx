@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import type { InventoryEquipment } from '../../types/inventory';
 import {
   LABEL_SIZE_PRESETS,
+  downloadLabelPngSample,
   loadLabelPrintOptions,
   printInventoryLabels,
   saveLabelPrintOptions,
@@ -32,6 +33,8 @@ type InventoryLabelPrintDialogProps = {
   equipment: InventoryEquipment[];
   /** Texto de origen: "seleccionados" o "filtrados". */
   scopeLabel: string;
+  /** Tras imprimir: actualizar fecha de impresión en el inventario. */
+  onPrinted?: (equipmentIds: string[]) => void;
 };
 
 export function InventoryLabelPrintDialog({
@@ -39,9 +42,11 @@ export function InventoryLabelPrintDialog({
   onOpenChange,
   equipment,
   scopeLabel,
+  onPrinted,
 }: InventoryLabelPrintDialogProps) {
   const [opts, setOpts] = useState<LabelPrintOptions>(() => loadLabelPrintOptions());
   const [printing, setPrinting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     if (open) setOpts(loadLabelPrintOptions());
@@ -64,12 +69,41 @@ export function InventoryLabelPrintDialog({
     setPrinting(true);
     try {
       const n = await printInventoryLabels(printable, opts);
-      if (n === 0) toast.error('No hay equipos con código para imprimir.');
-      else onOpenChange(false);
+      if (n === 0) {
+        toast.error('No hay equipos con código para imprimir.');
+      } else {
+        onPrinted?.(printable.map((e) => e.id));
+        toast.success('Vista previa abierta', {
+          description: `Configure papel ${preset.widthMm}×${preset.heightMm} mm en la térmica, luego pulse «Imprimir etiqueta».`,
+        });
+        onOpenChange(false);
+      }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'No se pudo imprimir.');
+      const msg = e instanceof Error ? e.message : 'No se pudo imprimir.';
+      toast.error(msg, {
+        description: 'Permita ventanas emergentes para este sitio e intente de nuevo.',
+      });
     } finally {
       setPrinting(false);
+    }
+  };
+
+  const downloadSample = async () => {
+    const sample = printable[0];
+    if (!sample) {
+      toast.error('No hay equipos con código.');
+      return;
+    }
+    setDownloading(true);
+    try {
+      await downloadLabelPngSample(sample, opts);
+      toast.success('PNG descargado', {
+        description: 'Ábralo en Fotos/Paint e imprímalo a la térmica. Si ahí sí sale, el fallo es el tamaño de papel en Chrome.',
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'No se pudo descargar el PNG.');
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -81,9 +115,19 @@ export function InventoryLabelPrintDialog({
             <Printer className="h-5 w-5 text-sky-500" />
             Imprimir etiquetas
           </DialogTitle>
-          <DialogDescription>
-            {printable.length} equipo(s) {scopeLabel}. En el diálogo del navegador elige la impresora de etiquetas,
-            escala 100 % y márgenes "Ninguno".
+          <DialogDescription className="space-y-1.5">
+            <span className="block">
+              {printable.length} equipo(s) {scopeLabel}. Rollo térmico recomendado:{' '}
+              <strong>50 × 25 mm</strong>.
+            </span>
+            <span className="block text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">
+              Si la luz parpadea 2 veces y no imprime: en Windows configure el papel de la térmica a{' '}
+              <strong>
+                {preset.widthMm}×{preset.heightMm} mm
+              </strong>{' '}
+              (Preferencias de impresión). Luego en Chrome: márgenes Ninguno · escala 100 % · sin “Ajustar a
+              la página”.
+            </span>
           </DialogDescription>
         </DialogHeader>
 
@@ -148,14 +192,24 @@ export function InventoryLabelPrintDialog({
           </p>
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancelar
+        <DialogFooter className="flex-col sm:flex-row gap-2 sm:justify-between sm:space-x-0">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void downloadSample()}
+            disabled={downloading || printable.length === 0}
+          >
+            Descargar PNG prueba
           </Button>
-          <Button onClick={() => void print()} disabled={printing || printable.length === 0}>
-            <Printer className="h-4 w-4 mr-1" />
-            Imprimir
-          </Button>
+          <div className="flex gap-2 justify-end">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={() => void print()} disabled={printing || printable.length === 0}>
+              <Printer className="h-4 w-4 mr-1" />
+              Vista previa / Imprimir
+            </Button>
+          </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>

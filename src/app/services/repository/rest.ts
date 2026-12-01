@@ -61,6 +61,153 @@ function mergeKvListPreferLocal(remote: unknown[], local: unknown[]): unknown[] 
   return remoteOnly.length === 0 ? local : [...local, ...remoteOnly];
 }
 
+function extractConflictRowKey(row: Record<string, unknown>): string {
+  if ('id' in row && row.id != null && String(row.id) !== '') {
+    return `id:${String(row.id)}`;
+  }
+  if ('weekKey' in row && row.weekKey != null && String(row.weekKey) !== '') {
+    const scope = row.sedeId ?? row.sede ?? row.fundId ?? '';
+    return `wk:${String(row.weekKey)}:${String(scope)}`;
+  }
+  return '';
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isKeyedObjectArray(arr: unknown[]): boolean {
+  if (arr.length === 0) return true;
+  return arr.some((row) => isPlainObject(row) && extractConflictRowKey(row) !== '');
+}
+
+/**
+ * Tras un 409 en datasets objeto con listas hijas (`data:inventory`, `data:fleet`,
+ * `data:pettyCashMeta`, `settings:asistencia`, `data:reconciliation`, etc.):
+ * conserva todos los registros remotos ausentes en local (evita que una pestaña vieja
+ * sobrescriba altas masivas recientes) y, cuando el mismo `id` existe en ambos lados,
+ * conserva la versión con `updatedAt` más reciente.
+ */
+function mergeKvObjectListsOnConflict(
+  remote: Record<string, unknown>,
+  local: Record<string, unknown>,
+  listFields: readonly string[]
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...remote, ...local };
+  for (const field of listFields) {
+    const rList = remote[field];
+    const lList = local[field];
+    if (!Array.isArray(rList) || !Array.isArray(lList)) continue;
+    const remoteById = new Map<string, Record<string, unknown>>();
+    for (const row of rList) {
+      if (isPlainObject(row)) {
+        const key = extractConflictRowKey(row);
+        if (key) remoteById.set(key, row);
+      }
+    }
+    const localIds = new Set<string>();
+    const combined: unknown[] = [];
+    for (const row of lList) {
+      if (!isPlainObject(row)) {
+        combined.push(row);
+        continue;
+      }
+      const key = extractConflictRowKey(row);
+      if (!key) {
+        combined.push(row);
+        continue;
+      }
+      localIds.add(key);
+      const rObj = remoteById.get(key);
+      if (rObj) {
+        const rTs = Date.parse(String(rObj.updatedAt ?? ''));
+        const lTs = Date.parse(String(row.updatedAt ?? ''));
+        if (!Number.isNaN(rTs) && (Number.isNaN(lTs) || rTs > lTs)) {
+          combined.push(rObj);
+          continue;
+        }
+      }
+      combined.push(row);
+    }
+    for (const row of rList) {
+      if (!isPlainObject(row)) continue;
+      const key = extractConflictRowKey(row);
+      if (!key || localIds.has(key)) continue;
+      combined.push(row);
+    }
+    merged[field] = combined;
+  }
+  return merged;
+}
+
+const KNOWN_OBJECT_LIST_FIELDS: Record<string, readonly string[]> = {
+  'data:inventory': ['equipment', 'maintenance', 'categoryConfig'],
+  'data:fleet': ['vehicles', 'maintenance', 'fuelEntries', 'inspections', 'checklistSections'],
+  'data:pettyCashMeta': ['weekClosures', 'weekPreClosures', 'fundDeliveries'],
+};
+
+/**
+ * Fusión defensiva ante 409 Conflict para cualquier payload KV de tipo objeto.
+ * - `settings:alertReadState`: unión de arrays de strings (`readIds`, `dismissedIds`).
+ * - Datasets con listas hijas con `id` (conocidos o detectados automáticamente):
+ *   conserva remotos ausentes y el `updatedAt` más reciente en duplicados.
+ * - Sub-objetos planos (ej. `settings:system` -> `accounting`, `pettyCash`, `providers`,
+ *   `buk`, `bukPe`, `asistencia`, `productCatalog`, `smartCashFlow`, `sunat`): shallow merge
+ *   por clave para no pisar cambios concurrentes de otra pestaña/módulo.
+ */
+function mergeKvObjectOnConflict(
+  key: string,
+  remote: Record<string, unknown>,
+  local: Record<string, unknown>
+): Record<string, unknown> {
+  if (key === 'settings:alertReadState') {
+    const merged: Record<string, unknown> = { ...remote, ...local };
+    for (const field of ['readIds', 'dismissedIds']) {
+      if (Array.isArray(remote[field]) || Array.isArray(local[field])) {
+        const rArr = Array.isArray(remote[field]) ? (remote[field] as unknown[]) : [];
+        const lArr = Array.isArray(local[field]) ? (local[field] as unknown[]) : [];
+        merged[field] = Array.from(new Set([...rArr, ...lArr].map((x) => String(x))));
+      }
+    }
+    return merged;
+  }
+
+  const knownFields = KNOWN_OBJECT_LIST_FIELDS[key];
+  const allKeys = new Set([...Object.keys(remote), ...Object.keys(local)]);
+  const detectedListFields: string[] = knownFields ? [...knownFields] : [];
+
+  if (!knownFields) {
+    for (const k of allKeys) {
+      const rVal = remote[k];
+      const lVal = local[k];
+      if (
+        Array.isArray(rVal) &&
+        Array.isArray(lVal) &&
+        (rVal.length > 0 || lVal.length > 0) &&
+        isKeyedObjectArray(rVal) &&
+        isKeyedObjectArray(lVal)
+      ) {
+        detectedListFields.push(k);
+      }
+    }
+  }
+
+  const base =
+    detectedListFields.length > 0
+      ? mergeKvObjectListsOnConflict(remote, local, detectedListFields)
+      : { ...remote, ...local };
+
+  for (const k of allKeys) {
+    if (detectedListFields.includes(k)) continue;
+    const rVal = remote[k];
+    const lVal = local[k];
+    if (isPlainObject(rVal) && isPlainObject(lVal)) {
+      base[k] = { ...rVal, ...lVal };
+    }
+  }
+  return base;
+}
+
 // Hydration triggers autosaves for many domains at once. Keep that burst from
 // exhausting the shared Hostinger MySQL connection pool.
 const MAX_CONCURRENT_REQUESTS = 4;
@@ -308,31 +455,8 @@ class RestKVRepository implements IKVRepository {
           }
           if (Array.isArray(fresh.value) && Array.isArray(payload)) {
             payload = mergeKvListPreferLocal(fresh.value, payload);
-          } else if (
-            key === 'settings:system' &&
-            fresh.value &&
-            typeof fresh.value === 'object' &&
-            !Array.isArray(fresh.value) &&
-            payload &&
-            typeof payload === 'object' &&
-            !Array.isArray(payload)
-          ) {
-            // Conservar enlaces contables locales tras 409 (poll/otra pestaña).
-            const remote = fresh.value as Record<string, unknown>;
-            const local = payload as Record<string, unknown>;
-            const remoteAcc =
-              remote.accounting && typeof remote.accounting === 'object'
-                ? (remote.accounting as Record<string, unknown>)
-                : {};
-            const localAcc =
-              local.accounting && typeof local.accounting === 'object'
-                ? (local.accounting as Record<string, unknown>)
-                : {};
-            payload = {
-              ...remote,
-              ...local,
-              accounting: { ...remoteAcc, ...localAcc },
-            };
+          } else if (isPlainObject(fresh.value) && isPlainObject(payload)) {
+            payload = mergeKvObjectOnConflict(key, fresh.value, payload);
           }
         } catch {
           /* reintentar con la revisión actualizada si el GET falló a medias */
@@ -446,4 +570,19 @@ export async function restLoadAudit(limit = 80): Promise<RestAuditRow[]> {
     `/audit?limit=${encodeURIComponent(String(limit))}`
   );
   return Array.isArray(data.rows) ? data.rows : [];
+}
+
+/**
+ * Obtiene en una sola petición HTTP los hashes de revisión actuales para las claves KV dadas.
+ * Usado por el polling multiusuario para descargar únicamente los recursos que cambiaron.
+ */
+export async function fetchRestKvRevisions(
+  keys?: readonly string[]
+): Promise<Record<string, string>> {
+  const qs =
+    keys && keys.length > 0
+      ? `?keys=${encodeURIComponent(keys.join(','))}`
+      : '';
+  const data = await restFetch<{ revisions?: Record<string, string> }>(`/kv/revisions${qs}`);
+  return data.revisions && typeof data.revisions === 'object' ? data.revisions : {};
 }

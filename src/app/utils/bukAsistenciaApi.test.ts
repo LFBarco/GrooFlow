@@ -3,8 +3,19 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_BUK_ASISTENCIA_BASE_URL,
   buildBukAsistenciaUrl,
+  isBukAsistenciaTokenRedacted,
   sanitizeBukBaseUrl,
 } from './bukAsistenciaApi';
+
+describe('isBukAsistenciaTokenRedacted', () => {
+  it('detecta vacío y máscara del API', () => {
+    expect(isBukAsistenciaTokenRedacted('')).toBe(true);
+    expect(isBukAsistenciaTokenRedacted('   ')).toBe(true);
+    expect(isBukAsistenciaTokenRedacted('********')).toBe(true);
+    expect(isBukAsistenciaTokenRedacted('***')).toBe(true);
+    expect(isBukAsistenciaTokenRedacted('token-real-abc')).toBe(false);
+  });
+});
 
 describe('sanitizeBukBaseUrl', () => {
   it('mantiene la base correcta', () => {

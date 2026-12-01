@@ -107,3 +107,159 @@ it('setStrict no reintenta ante 409 (no reenvía datos viejos)', async () => {
   ).rejects.toMatchObject({ status: 409 });
   expect(putCount).toBe(1);
 });
+
+it('on 409 for data:inventory preserves remote equipment added in another tab/session', async () => {
+  let putCount = 0;
+  let secondBody: unknown;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1) {
+          return new Response(JSON.stringify({ ok: false, error: 'Los datos cambiaron.' }), {
+            status: 409,
+          });
+        }
+        secondBody = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ ok: true, revision: 'rev-inv-2' }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          value: {
+            equipment: [
+              { id: 'eq-1', name: 'Viejo', updatedAt: '2026-11-29T22:10:00Z' },
+              { id: 'eq-2', name: 'Masivo 1', updatedAt: '2026-11-29T23:00:00Z' },
+              { id: 'eq-3', name: 'Masivo 2', updatedAt: '2026-11-29T23:00:00Z' },
+            ],
+            maintenance: [],
+            categoryConfig: [{ id: 'imagen', label: 'Imagen' }],
+          },
+          revision: 'rev-inv-1',
+        }),
+        { status: 200 }
+      );
+    })
+  );
+
+  // Pestaña desactualizada con solo eq-1 intenta guardar
+  await restRepository.kv.set('data:inventory', {
+    equipment: [{ id: 'eq-1', name: 'Viejo', updatedAt: '2026-11-29T22:10:00Z' }],
+    maintenance: [],
+    categoryConfig: [{ id: 'imagen', label: 'Imagen' }],
+  });
+
+  expect(putCount).toBe(2);
+  const val = (secondBody as { value: { equipment: Array<{ id: string }> } }).value;
+  expect(val.equipment.map((e) => e.id).sort()).toEqual(['eq-1', 'eq-2', 'eq-3']);
+});
+
+it('on 409 for settings:system merges all nested domain sub-objects without clobbering other modules', async () => {
+  let putCount = 0;
+  let secondBody: unknown;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1) {
+          return new Response(JSON.stringify({ ok: false, error: 'Los datos cambiaron.' }), {
+            status: 409,
+          });
+        }
+        secondBody = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ ok: true, revision: 'rev-sys-2' }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          value: {
+            accounting: { igvAccount: '40111' },
+            pettyCash: { totalFundLimit: 1500 },
+            buk: { domain: 'groomers.buk.pe' },
+            productCatalog: { lines: ['Alimentos'] },
+          },
+          revision: 'rev-sys-1',
+        }),
+        { status: 200 }
+      );
+    })
+  );
+
+  await restRepository.kv.set('settings:system', {
+    accounting: { cashbackAccount: '75991' },
+    pettyCash: { maxTicketAmount: 300 },
+    sunat: { enabled: true },
+  });
+
+  expect(putCount).toBe(2);
+  const val = (secondBody as { value: Record<string, Record<string, unknown>> }).value;
+  expect(val.accounting).toEqual({ igvAccount: '40111', cashbackAccount: '75991' });
+  expect(val.pettyCash).toEqual({ totalFundLimit: 1500, maxTicketAmount: 300 });
+  expect(val.buk).toEqual({ domain: 'groomers.buk.pe' });
+  expect(val.productCatalog).toEqual({ lines: ['Alimentos'] });
+  expect(val.sunat).toEqual({ enabled: true });
+});
+
+it('on 409 for data:pettyCashMeta and settings:alertReadState preserves remote entries', async () => {
+  let putCount = 0;
+  let metaBody: unknown;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1 || putCount === 3) {
+          return new Response(JSON.stringify({ ok: false, error: 'Los datos cambiaron.' }), {
+            status: 409,
+          });
+        }
+        metaBody = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ ok: true, revision: `rev-${putCount}` }), { status: 200 });
+      }
+      if (url.includes('pettyCashMeta')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            value: {
+              weekClosures: [{ weekKey: '2026-W47', sedeId: 's1' }],
+              weekPreClosures: [],
+              fundDeliveries: [{ id: 'fd-remote', amount: 500 }],
+            },
+            revision: 'rev-m1',
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          value: { readIds: ['alert-1', 'alert-2'] },
+          revision: 'rev-a1',
+        }),
+        { status: 200 }
+      );
+    })
+  );
+
+  await restRepository.kv.set('data:pettyCashMeta', {
+    weekClosures: [{ weekKey: '2026-W48', sedeId: 's1' }],
+    weekPreClosures: [],
+    fundDeliveries: [{ id: 'fd-local', amount: 700 }],
+  });
+  const mVal = (metaBody as {
+    value: { weekClosures: Array<{ weekKey: string }>; fundDeliveries: Array<{ id: string }> };
+  }).value;
+  expect(mVal.weekClosures.map((w) => w.weekKey).sort()).toEqual(['2026-W47', '2026-W48']);
+  expect(mVal.fundDeliveries.map((f) => f.id).sort()).toEqual(['fd-local', 'fd-remote']);
+
+  await restRepository.kv.set('settings:alertReadState', {
+    readIds: ['alert-2', 'alert-3'],
+  });
+  const aVal = (metaBody as { value: { readIds: string[] } }).value;
+  expect(aVal.readIds.sort()).toEqual(['alert-1', 'alert-2', 'alert-3']);
+});

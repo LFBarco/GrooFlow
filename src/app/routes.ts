@@ -35,6 +35,7 @@ export type ViewType =
   | 'descuentosClinica'
   | 'postgrados'
   | 'extornos'
+  | 'prestamos'
   | 'nominaDescuentos'
   | 'bancoFirmas'
   | 'telefonos'
@@ -94,6 +95,7 @@ export const VIEW_TO_PATH: Record<ViewType, string> = {
   descuentosClinica: '/descuentos-clinica',
   postgrados: '/postgrados',
   extornos: '/extornos',
+  prestamos: '/prestamos',
   nominaDescuentos: '/descuentos-nomina',
   bancoFirmas: '/banco-firmas',
   telefonos: '/directorio-telefonico',
@@ -129,7 +131,19 @@ export function pathToView(pathname: string): ViewType | null {
 }
 
 export function isKnownAppPath(pathname: string): boolean {
-  return pathToView(pathname) !== null;
+  return pathToView(pathname) !== null || parseEquipmentPublicCode(pathname) !== null;
+}
+
+/** Código de equipo desde ruta pública `/e/{CODIGO}` (ficha QR sin login). */
+export function parseEquipmentPublicCode(pathname: string): string | null {
+  const normalized = normalizeAppPath(pathname);
+  const match = normalized.match(/^\/e\/([^/]+)$/i);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]).trim().toUpperCase() || null;
+  } catch {
+    return match[1].trim().toUpperCase() || null;
+  }
 }
 
 export function viewToPath(view: ViewType): string {
@@ -173,6 +187,7 @@ export const VIEW_REQUIRED_MODULE: Record<ViewType, string> = {
   descuentosClinica: 'Descuentos Clínica',
   postgrados: 'Postgrados',
   extornos: 'Extornos',
+  prestamos: 'Préstamos',
   nominaDescuentos: 'Descuentos Nómina',
   bancoFirmas: 'Banco de Firmas',
   telefonos: 'Directorio Telefónico',
@@ -220,6 +235,7 @@ export const VIEW_REDIRECT_PRIORITY: ViewType[] = [
   'descuentosClinica',
   'postgrados',
   'extornos',
+  'prestamos',
   'nominaDescuentos',
   'bancoFirmas',
   'telefonos',

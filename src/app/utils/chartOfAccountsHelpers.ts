@@ -85,6 +85,9 @@ export function chartSelectOptionsWithOrphan(
 /** Clases de gasto habituales en PCGE (6): cuentas cuyo código empieza por 62, 63, 64 o 65. */
 const DEFAULT_EXPENSE_CLASS_PREFIXES = ['62', '63', '64', '65'] as const;
 
+/** Clases permitidas en Proveedores: activo fijo / equipos (33) y gastos (62/63/64/65). */
+export const PROVIDER_ACCOUNT_CLASS_PREFIXES = ['33', '62', '63', '64', '65'] as const;
+
 export function chartAccountStartsWithExpenseClasses(
   code: string | undefined | null,
   classPrefixes: readonly string[] = DEFAULT_EXPENSE_CLASS_PREFIXES
@@ -134,7 +137,7 @@ export function chartSelectOptionsWithOrphanExpenseClasses(
   const warn = !entry
     ? ' (no está en el plan importado)'
     : !inTargetClass
-      ? ' (clase 62/63/64/65 requerida para proveedores)'
+      ? ` (clase ${prefixes.join('/')} requerida)`
       : want != null && lvl !== want
         ? ` (nivel ${lvl ?? '—'}; enlaces usan NIVEL ${want})`
         : '';

@@ -45,6 +45,18 @@ function DayCellIcon({ cell, dayLabel }: { cell: BukMonthlyDayCell; dayLabel: st
       </Tooltip>
     );
   }
+  if (cell === 'partial') {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-amber-500/15 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+            ½
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{dayLabel}: solo entrada (sin salida aún)</TooltipContent>
+      </Tooltip>
+    );
+  }
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -52,7 +64,7 @@ function DayCellIcon({ cell, dayLabel }: { cell: BukMonthlyDayCell; dayLabel: st
           <X className="h-3.5 w-3.5 text-red-600 dark:text-red-400" strokeWidth={3} />
         </span>
       </TooltipTrigger>
-      <TooltipContent>{dayLabel}: sin jornada completa</TooltipContent>
+      <TooltipContent>{dayLabel}: sin marcación</TooltipContent>
     </Tooltip>
   );
 }
@@ -88,8 +100,8 @@ export function AsistenciaBukMonthlyTrajectory({
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        Trayectoria de {trajectory.monthLabel} · {sedeName}. ✓ = entrada y salida (como reporte Buk) ·
-        ✗ = incompleto o sin marca · · = día futuro. Min. tarde: acumulación tras tolerancia.
+        Trayectoria de {trajectory.monthLabel} · {sedeName}. ✓ = entrada y salida · ½ = solo entrada ·
+        ✗ = sin marca · · = día futuro. Min. tarde: acumulación tras tolerancia.
       </p>
       <div className="rounded-xl border border-border overflow-auto max-h-[70vh] dark:border-slate-800">
         <Table className="min-w-max text-xs">

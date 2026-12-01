@@ -54,6 +54,7 @@ import {
     getDocIdentityDigitLimit,
     isCompleteDocIdentity,
     normalizeDocIdentityDigits,
+    providerDocDigitsEqual,
 } from '../../utils/pettyCashDocIdentity';
 import { formatCurrencyEs, formatNumberEs } from '../../utils/numberFormat';
 import { PettyCashPrintableFormsDialog } from './PettyCashPrintableFormsDialog';
@@ -67,14 +68,10 @@ import { parseSunatQr } from '../../utils/sunatQr';
 import { qrToPettyCashFields } from '../../utils/pettyCashQr';
 import { checkReceiptInCashback, deleteReceiptPhoto, saveReceiptPhoto } from '../../utils/receiptPhotosApi';
 import { ReceiptCapture } from '../common/ReceiptCapture';
-
-function pettyConfigKey(value: string | undefined) {
-    return (value || '')
-        .trim()
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
-}
+import {
+    listProviderPettyMotivos,
+    resolvePettyExpenseAccountByMotivo,
+} from '../../utils/providerPettyExpense';
 
 interface PettyCashModuleProps {
     transactions: PettyCashTransaction[];
@@ -276,7 +273,10 @@ export function PettyCashModule({
     );
     const matchedProvider = useMemo((): Provider | null => {
         if (!isCompleteDocIdentity(docType, normalizedDoc)) return null;
-        return providers.find((p) => (p.ruc || '').replace(/\D/g, '') === normalizedDoc) || null;
+        return (
+            providers.find((p) => providerDocDigitsEqual(p.ruc, normalizedDoc)) ||
+            null
+        );
     }, [providers, normalizedDoc, docType]);
 
     const providerAllowsPettyCash = useMemo(
@@ -290,39 +290,17 @@ export function PettyCashModule({
 
     const expenseCategoryOptions = useMemo(() => {
         if (!docIdentityComplete || !matchedProvider || !providerAllowsPettyCash) return [] as string[];
-        const areaKey = pettyConfigKey(area);
-        const lines =
-            matchedProvider.pettyExpenseLines?.filter((l) => {
-                if (!l.commercialCategory?.trim()) return false;
-                const lineAreaKey = pettyConfigKey(l.commercialArea);
-                return !areaKey || !lineAreaKey || lineAreaKey === areaKey;
-            }) ?? [];
-        if (lines.length === 0) return [] as string[];
-        const s = new Set(lines.map((l) => l.commercialCategory.trim()));
+        const motivos = listProviderPettyMotivos(matchedProvider.pettyExpenseLines);
+        if (motivos.length === 0) return [] as string[];
+        const s = new Set(motivos);
         return commercialCategories.filter((c) => s.has(c));
-    }, [docIdentityComplete, matchedProvider, commercialCategories, providerAllowsPettyCash, area]);
+    }, [docIdentityComplete, matchedProvider, commercialCategories, providerAllowsPettyCash]);
 
     const hasPettyConfig = providerAllowsPettyCash && expenseCategoryOptions.length > 0;
     const suggestedAccountingAccount = useMemo(() => {
         if (!matchedProvider || !category) return undefined;
-        const catKey = pettyConfigKey(category);
-        const areaKey = pettyConfigKey(area);
-        const lines = matchedProvider.pettyExpenseLines ?? [];
-        const line =
-            lines.find(
-                (l) =>
-                    pettyConfigKey(l.commercialCategory) === catKey &&
-                    pettyConfigKey(l.commercialArea) === areaKey &&
-                    l.defaultAccountingAccount?.trim()
-            ) ??
-            lines.find(
-                (l) =>
-                    pettyConfigKey(l.commercialCategory) === catKey &&
-                    !pettyConfigKey(l.commercialArea) &&
-                    l.defaultAccountingAccount?.trim()
-            );
-        return line?.defaultAccountingAccount?.trim() || undefined;
-    }, [matchedProvider, category, area]);
+        return resolvePettyExpenseAccountByMotivo(matchedProvider.pettyExpenseLines, category);
+    }, [matchedProvider, category]);
 
     useEffect(() => {
         if (category && expenseCategoryOptions.length > 0 && !expenseCategoryOptions.includes(category)) {
@@ -387,16 +365,6 @@ export function PettyCashModule({
 
     useEffect(() => {
         if (commercialAreas.length === 0) return;
-        const configuredAreas =
-            matchedProvider?.pettyExpenseLines
-                ?.map((l) => l.commercialArea?.trim())
-                .filter((a): a is string => !!a && commercialAreas.includes(a)) ?? [];
-        if (configuredAreas.length > 0) {
-            if (area && configuredAreas.includes(area)) return;
-            const providerArea = (matchedProvider?.area || '').trim();
-            setArea(providerArea && configuredAreas.includes(providerArea) ? providerArea : configuredAreas[0]!);
-            return;
-        }
         const providerArea = (matchedProvider?.area || '').trim();
         if (providerArea && commercialAreas.includes(providerArea)) {
             if (area !== providerArea) setArea(providerArea);
@@ -490,7 +458,7 @@ export function PettyCashModule({
             return 'Este RUC no está habilitado para caja chica. Contabilidad puede activar «Caja chica» en la ficha del proveedor (ámbito de módulos).';
         }
         if (!hasPettyConfig) return 'Este proveedor aún no tiene motivos de caja chica: es tarea de Contabilidad en Proveedores.';
-        return 'Solo se listan los motivos habilitados para este proveedor.';
+        return 'Motivos habilitados para este proveedor. El área solicitante es independiente (quién pide el gasto); la cuenta sale del motivo.';
     }, [docIdentityComplete, matchedProvider, hasPettyConfig, providerAllowsPettyCash]);
 
     const businessRucDigits = businessRuc.replace(/\D/g, '');
@@ -994,7 +962,9 @@ export function PettyCashModule({
                             </div>
 
                             <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                                <Label htmlFor="area" className="text-xs font-medium">Área solicitante</Label>
+                                <Label htmlFor="area" className="text-xs font-medium">
+                                    Área solicitante <span className="text-rose-500">*</span>
+                                </Label>
                                 <Select
                                     value={area || '__choose__'}
                                     onValueChange={(v) => setArea(v === '__choose__' ? '' : v)}
@@ -1248,8 +1218,8 @@ export function PettyCashModule({
                                         </span>
                                     ) : (
                                         <span className="text-amber-600 dark:text-amber-400">
-                                            Sin cuenta 62/63/64/65 asignada a este motivo: contabilidad puede completarla en
-                                            Proveedores.
+                                            Sin cuenta 62/63/64/65 asignada a este motivo: Contabilidad puede completarla en
+                                            Proveedores → motivos permitidos.
                                         </span>
                                     )}
                                 </div>
@@ -1276,8 +1246,8 @@ export function PettyCashModule({
                                     <AlertDescription className="text-xs text-muted-foreground block space-y-1">
                                         <p>
                                             Este proveedor aún no tiene motivos de caja chica. Solicite a <strong>Contabilidad</strong> que
-                                            abra <strong>Proveedores</strong>, edite al proveedor y complete «Caja chica: motivos
-                                            permitidos».
+                                            edite el proveedor y complete «Caja chica: motivos permitidos» (motivo + cuenta). El área
+                                            solicitante se elige aquí al registrar.
                                         </p>
                                     </AlertDescription>
                                 </Alert>

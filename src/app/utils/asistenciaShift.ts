@@ -109,7 +109,23 @@ export function staffMatchesShiftFilter(
 }
 
 export function isNightBukRecord(record: BukAsistenciaRecord): boolean {
-  return record.turno_noche === true;
+  // Import diferido vía flag Buk o inferencia por hora (evita circularidad con asistenciaData).
+  if (record.turno_noche === true) return true;
+  if (record.turno_noche === false) return false;
+  const fmt = record.entrada_format?.trim();
+  let min: number | null = null;
+  if (fmt) {
+    const hm = /^(\d{1,2}):(\d{2})/.exec(fmt);
+    const iso = /(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+(\d{1,2}):(\d{2})/.exec(fmt);
+    if (hm) min = Number(hm[1]) * 60 + Number(hm[2]);
+    else if (iso) min = Number(iso[4]) * 60 + Number(iso[5]);
+  }
+  if (min == null && record.entrada) {
+    const d = new Date(record.entrada);
+    if (!Number.isNaN(d.getTime())) min = d.getHours() * 60 + d.getMinutes();
+  }
+  if (min == null) return false;
+  return min >= 18 * 60 || min < 6 * 60;
 }
 
 export function recordMatchesStaffShift(

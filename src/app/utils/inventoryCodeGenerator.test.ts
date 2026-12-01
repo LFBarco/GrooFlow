@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   abbrevSede,
+  buildInventoryPublicUrl,
   buildInventoryQrPayload,
+  extractInventoryCodeFromUrl,
   formatFloorRoomSegment,
+  formatInventoryLabelPrintDate,
   generateEquipmentCode,
   parseInventoryQrScan,
 } from './inventoryCodeGenerator';
@@ -53,7 +56,31 @@ describe('inventoryCodeGenerator', () => {
     expect(parseInventoryQrScan("ane'sjl'002")).toEqual({ code: 'ANE-SJL-002' });
   });
 
-  it('buildInventoryQrPayload codifica solo el código', () => {
-    expect(buildInventoryQrPayload({ code: ' img-mir-001 ' })).toBe('IMG-MIR-001');
+  it('parseInventoryQrScan lee URL pública del QR', () => {
+    expect(
+      parseInventoryQrScan(
+        'https://gestionveterinariagroomers.com/grooflow/e/IMG-MIR-001?printed=2026-11-17'
+      )
+    ).toEqual({ code: 'IMG-MIR-001', printedAt: '2026-11-17' });
+  });
+
+  it('extractInventoryCodeFromUrl tolera path relativo', () => {
+    expect(extractInventoryCodeFromUrl('/grooflow/e/ANE-SJL-002?printed=2026-01-05')).toEqual({
+      code: 'ANE-SJL-002',
+      printedAt: '2026-01-05',
+    });
+  });
+
+  it('buildInventoryQrPayload genera URL pública con fecha de impresión', () => {
+    const url = buildInventoryQrPayload({ code: ' img-mir-001 ' }, '2026-11-17');
+    expect(url).toContain('/e/IMG-MIR-001?printed=2026-11-17');
+    expect(url.startsWith('http') || url.startsWith('/')).toBe(true);
+    expect(buildInventoryPublicUrl('ANE-SJL-002', '2026-11-17')).toContain(
+      '/e/ANE-SJL-002?printed=2026-11-17'
+    );
+    expect(
+      buildInventoryPublicUrl('ANE-SJL-002', { includePrinted: false })
+    ).toMatch(/\/e\/ANE-SJL-002$/);
+    expect(formatInventoryLabelPrintDate(new Date('2026-11-17T12:00:00'))).toBe('2026-11-17');
   });
 });

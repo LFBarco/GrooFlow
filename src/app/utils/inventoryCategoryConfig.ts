@@ -3,16 +3,20 @@ import type {
   InventoryDataset,
   InventoryEquipmentKind,
 } from '../types/inventory';
+import {
+  defaultDepreciationClassForCategory,
+  isPeruDepreciationClassId,
+} from './inventoryDepreciationPeru';
 
 export const DEFAULT_INVENTORY_CATEGORIES: InventoryCategoryDef[] = [
-  { id: 'imagen', label: 'Imagen', codePrefix: 'IMG', kind: 'medical', active: true, sortOrder: 0 },
-  { id: 'anestesia', label: 'Anestesia', codePrefix: 'ANE', kind: 'medical', active: true, sortOrder: 1 },
-  { id: 'laboratorio', label: 'Laboratorio', codePrefix: 'LAB', kind: 'medical', active: true, sortOrder: 2 },
-  { id: 'monitoreo', label: 'Monitoreo', codePrefix: 'MON', kind: 'medical', active: true, sortOrder: 3 },
-  { id: 'cirugia', label: 'Cirugía', codePrefix: 'CIR', kind: 'medical', active: true, sortOrder: 4 },
-  { id: 'consultorio', label: 'Consultorio', codePrefix: 'CONS', kind: 'medical', active: true, sortOrder: 5 },
-  { id: 'operativo', label: 'Operativo', codePrefix: 'OPR', kind: 'operational', active: true, sortOrder: 6 },
-  { id: 'otros', label: 'Otros', codePrefix: 'EQP', kind: 'operational', active: true, sortOrder: 7 },
+  { id: 'imagen', label: 'Imagen', codePrefix: 'IMG', kind: 'medical', active: true, sortOrder: 0, depreciationClassId: 'maq_equipo' },
+  { id: 'anestesia', label: 'Anestesia', codePrefix: 'ANE', kind: 'medical', active: true, sortOrder: 1, depreciationClassId: 'maq_equipo' },
+  { id: 'laboratorio', label: 'Laboratorio', codePrefix: 'LAB', kind: 'medical', active: true, sortOrder: 2, depreciationClassId: 'maq_equipo' },
+  { id: 'monitoreo', label: 'Monitoreo', codePrefix: 'MON', kind: 'medical', active: true, sortOrder: 3, depreciationClassId: 'maq_equipo' },
+  { id: 'cirugia', label: 'Cirugía', codePrefix: 'CIR', kind: 'medical', active: true, sortOrder: 4, depreciationClassId: 'maq_equipo' },
+  { id: 'consultorio', label: 'Consultorio', codePrefix: 'CONS', kind: 'medical', active: true, sortOrder: 5, depreciationClassId: 'maq_equipo' },
+  { id: 'operativo', label: 'Operativo', codePrefix: 'OPR', kind: 'operational', active: true, sortOrder: 6, depreciationClassId: 'otros' },
+  { id: 'otros', label: 'Otros', codePrefix: 'EQP', kind: 'operational', active: true, sortOrder: 7, depreciationClassId: 'otros' },
 ];
 
 function slugCategoryId(label: string): string {
@@ -42,6 +46,16 @@ export function normalizeCategoryConfig(raw: unknown): InventoryCategoryDef[] {
         .toUpperCase()
         .replace(/[^A-Z0-9]/g, '')
         .slice(0, 6) || 'EQP';
+    const depRaw = (r.depreciationClassId || '').trim();
+    const depreciationClassId =
+      depRaw && isPeruDepreciationClassId(depRaw)
+        ? depRaw
+        : defaultDepreciationClassForCategory(id);
+    const fixedAssetAccount = (r.fixedAssetAccount || '').trim() || undefined;
+    const accumulatedDepreciationAccount =
+      (r.accumulatedDepreciationAccount || '').trim() || undefined;
+    const depreciationExpenseAccount =
+      (r.depreciationExpenseAccount || '').trim() || undefined;
     out.push({
       id,
       label,
@@ -49,9 +63,56 @@ export function normalizeCategoryConfig(raw: unknown): InventoryCategoryDef[] {
       kind: r.kind === 'operational' ? 'operational' : 'medical',
       active: r.active !== false,
       sortOrder: typeof r.sortOrder === 'number' ? r.sortOrder : i,
+      depreciationClassId,
+      ...(fixedAssetAccount ? { fixedAssetAccount } : {}),
+      ...(accumulatedDepreciationAccount ? { accumulatedDepreciationAccount } : {}),
+      ...(depreciationExpenseAccount ? { depreciationExpenseAccount } : {}),
     });
   }
   return out.length > 0 ? out.sort((a, b) => a.sortOrder - b.sortOrder) : normalizeCategoryConfig([]);
+}
+
+/** Clase SUNAT efectiva: equipo → categoría → default por id. */
+export function resolveEquipmentDepreciationClassId(
+  dataset: InventoryDataset,
+  categoryId: string,
+  equipmentClassId?: string | null
+): string {
+  if (equipmentClassId && isPeruDepreciationClassId(equipmentClassId)) return equipmentClassId;
+  const cat = getCategoryById(dataset, categoryId);
+  if (cat?.depreciationClassId && isPeruDepreciationClassId(cat.depreciationClassId)) {
+    return cat.depreciationClassId;
+  }
+  return defaultDepreciationClassForCategory(categoryId);
+}
+
+export interface ResolvedEquipmentAccountingAccounts {
+  /** False cuando el equipo está en consignación (propiedad del consignante). */
+  applies: boolean;
+  fixedAssetAccount?: string;
+  accumulatedDepreciationAccount?: string;
+  depreciationExpenseAccount?: string;
+}
+
+/**
+ * Cuentas contables (33, 39, 68) heredadas automáticamente desde la categoría del equipo.
+ * Si el equipo está en consignación, no aplican cuentas de activo fijo ni depreciación.
+ */
+export function resolveEquipmentAccountingAccounts(
+  dataset: InventoryDataset,
+  categoryId: string,
+  isConsignment?: boolean
+): ResolvedEquipmentAccountingAccounts {
+  if (isConsignment === true) {
+    return { applies: false };
+  }
+  const cat = getCategoryById(dataset, categoryId);
+  return {
+    applies: true,
+    fixedAssetAccount: cat?.fixedAssetAccount?.trim() || undefined,
+    accumulatedDepreciationAccount: cat?.accumulatedDepreciationAccount?.trim() || undefined,
+    depreciationExpenseAccount: cat?.depreciationExpenseAccount?.trim() || undefined,
+  };
 }
 
 export function resolveInventoryCategories(dataset: InventoryDataset): InventoryCategoryDef[] {
@@ -100,5 +161,6 @@ export function newCategoryDraft(kind: InventoryEquipmentKind = 'medical'): Inve
     kind,
     active: true,
     sortOrder: 99,
+    depreciationClassId: kind === 'operational' ? 'otros' : 'maq_equipo',
   };
 }

@@ -80,7 +80,7 @@ describe('asistenciaBukMonthlyTrajectory', () => {
         dia_entrada: '07/06/2026',
         entrada: '2026-06-07T08:00:00',
         entrada_format: '08:00',
-        // sin salida → ausente
+        // sin salida → presente parcial (no ausente)
       },
     ];
 
@@ -99,8 +99,9 @@ describe('asistenciaBukMonthlyTrajectory', () => {
     expect(row.fullName).toMatch(/Ana/i);
     expect(row.days[4]).toBe('present'); // día 5
     expect(row.days[5]).toBe('present'); // día 6
-    expect(row.days[6]).toBe('absent'); // día 7 solo entrada
+    expect(row.days[6]).toBe('partial'); // día 7 solo entrada
     expect(row.days[15]).toBe('future');
+    expect(row.daysPartial).toBe(1);
     expect(row.lateMinutesTotal).toBe(50);
   });
 

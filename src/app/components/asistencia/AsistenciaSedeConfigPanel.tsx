@@ -469,7 +469,25 @@ export function AsistenciaSedeConfigPanel({ sedeName, settings, sedeOptions = []
         return;
       }
       const ok = await onSave(
-        () => result.settings,
+        (prev) => {
+          // Conservar token Buk; el proyectado trae sedeProfiles/staff actualizados.
+          const projected = result.settings;
+          const prevTok = (prev.buk?.apiToken || '').trim();
+          const projTok = (projected.buk?.apiToken || '').trim();
+          const keepTok =
+            prevTok && !/^\*+$/.test(prevTok)
+              ? prevTok
+              : projTok && !/^\*+$/.test(projTok)
+                ? projTok
+                : prevTok || projTok;
+          return {
+            ...prev,
+            ...projected,
+            buk: { ...prev.buk, ...projected.buk, apiToken: keepTok },
+            sedeProfiles: projected.sedeProfiles,
+            staff: projected.staff,
+          };
+        },
         `Estructura Buk: ${result.families} familia(s), ${result.subareas} subárea(s), ${result.staffReassigned} persona(s) ubicadas.`
       );
       if (ok) {

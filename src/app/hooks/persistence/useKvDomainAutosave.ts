@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -97,8 +97,27 @@ export function useKvSqlTableAutosave<T>(options: KvSqlTableAutosaveOptions<T>):
     sqlEnabled = PRODUCTION_USE_SQL,
   } = options;
 
+  const lastSyncedSigRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!isDataLoaded || !hydratedRef.current || !when || !canWrite) return;
+    if (!isDataLoaded) {
+      lastSyncedSigRef.current = null;
+      return;
+    }
+    if (!hydratedRef.current || !when || !canWrite) return;
+    let sig = '';
+    try {
+      sig = JSON.stringify(data);
+    } catch {
+      sig = String(Date.now());
+    }
+    // Omitir PUT redundante justo tras la hidratación inicial (sin cambios del usuario).
+    if (lastSyncedSigRef.current === null) {
+      lastSyncedSigRef.current = sig;
+      return;
+    }
+    if (lastSyncedSigRef.current === sig) return;
+    lastSyncedSigRef.current = sig;
     return autosaveWithRetry(
       {
         kvKey,
@@ -150,9 +169,28 @@ export function useKvAppKeyAutosave<T>(options: KvAppKeyAutosaveOptions<T>): voi
     skipIfUndefined,
   } = options;
 
+  const lastSyncedSigRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!isDataLoaded || !hydratedRef.current || !when || !canWrite) return;
+    if (!isDataLoaded) {
+      lastSyncedSigRef.current = null;
+      return;
+    }
+    if (!hydratedRef.current || !when || !canWrite) return;
     if (skipIfUndefined && data === undefined) return;
+    let sig = '';
+    try {
+      sig = JSON.stringify(data);
+    } catch {
+      sig = String(Date.now());
+    }
+    // Omitir PUT redundante justo tras la hidratación inicial (sin cambios del usuario).
+    if (lastSyncedSigRef.current === null) {
+      lastSyncedSigRef.current = sig;
+      return;
+    }
+    if (lastSyncedSigRef.current === sig) return;
+    lastSyncedSigRef.current = sig;
     return autosaveWithRetry(
       {
         kvKey,

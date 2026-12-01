@@ -42,6 +42,7 @@ export function defaultAsistenciaSettings(): AsistenciaSettings {
       autoRefreshWindowStart: '00:00',
       autoRefreshWindowEnd: '23:59',
       marcacionesPipelineEnabled: true,
+      /** Alineado con backend / cron Hostinger (mín. práctico ~10–15 min). */
       marcacionesPipelineIntervalMinutes: 15,
       catalogEndpoints: [
         {
@@ -80,11 +81,21 @@ export function mergeAsistenciaSettings(
   const base = defaultAsistenciaSettings();
   if (!partial || typeof partial !== 'object') return { ...base };
   const spread = { ...base, ...partial };
+  const partialTok = String(partial.buk?.apiToken ?? '').trim();
+  const baseTok = String(base.buk?.apiToken ?? '').trim();
+  // No pisar token real con vacío / máscara al fusionar con defaults.
+  const resolvedToken =
+    partialTok && !/^\*+$/.test(partialTok)
+      ? partialTok
+      : baseTok && !/^\*+$/.test(baseTok)
+        ? baseTok
+        : partialTok || baseTok || '';
   return {
     ...spread,
     buk: {
       ...base.buk,
       ...(partial.buk ?? {}),
+      apiToken: resolvedToken,
       catalogEndpoints: Array.isArray(partial.buk?.catalogEndpoints)
         ? partial.buk.catalogEndpoints
         : base.buk?.catalogEndpoints ?? [],
@@ -109,8 +120,12 @@ export function mergeAsistenciaSettings(
       ? partial.costCenterSedeMappings
       : spread.costCenterSedeMappings ?? [],
     dispositivoSedeMappings: Array.isArray(partial.dispositivoSedeMappings)
-      ? partial.dispositivoSedeMappings
-      : spread.dispositivoSedeMappings ?? [],
+      ? partial.dispositivoSedeMappings.length > 0
+        ? partial.dispositivoSedeMappings
+        : base.dispositivoSedeMappings
+      : spread.dispositivoSedeMappings?.length
+        ? spread.dispositivoSedeMappings
+        : base.dispositivoSedeMappings,
   };
 }
 
@@ -359,6 +374,24 @@ export function parseScheduleTimeMinutes(hhmm?: string | null): number | null {
   return h * 60 + min;
 }
 
+/**
+ * Infere turno noche si Buk no manda `turno_noche`:
+ * entrada tarde (≥18:00) o madrugada (&lt;06:00).
+ */
+export function inferBukNightShift(
+  record: Pick<BukAsistenciaRecord, 'turno_noche' | 'entrada' | 'entrada_format'>
+): boolean {
+  if (record.turno_noche === true) return true;
+  if (record.turno_noche === false) return false;
+  let entradaMin = parseBukEntradaFormatMinutes(record.entrada_format);
+  if (entradaMin == null && record.entrada) {
+    const d = new Date(record.entrada);
+    if (!Number.isNaN(d.getTime())) entradaMin = d.getHours() * 60 + d.getMinutes();
+  }
+  if (entradaMin == null) return false;
+  return entradaMin >= 18 * 60 || entradaMin < 6 * 60;
+}
+
 /** Puntualidad de entrada Buk vs horario sede (día 08:00 + tolerancia; noche usa scheduleNightStart). */
 export function resolveBukEntryPunctuality(
   record: BukAsistenciaRecord,
@@ -376,15 +409,18 @@ export function resolveBukEntryPunctuality(
   }
   if (entradaMin == null) return 'pending';
 
-  const isNight = record.turno_noche === true;
+  const isNight = inferBukNightShift(record);
   const expectedStart =
     parseScheduleTimeMinutes(
       isNight
         ? profile.scheduleNightStart ?? '20:00'
         : profile.scheduleStart ?? '08:00'
-    ) ?? (isNight ? 19 * 60 : 8 * 60);
+    ) ?? (isNight ? 20 * 60 : 8 * 60);
   const tolerance = profile.scheduleToleranceMinutes ?? 10;
   const deadline = expectedStart + tolerance;
+
+  // Noche: entrada madrugada (00–06) = ya cruzó medianoche → a tiempo para ese turno.
+  if (isNight && entradaMin < 6 * 60) return 'on_time';
 
   return entradaMin <= deadline ? 'on_time' : 'late';
 }
@@ -409,17 +445,19 @@ export function resolveBukEntryLateMinutes(
   }
   if (entradaMin == null) return 0;
 
-  const isNight = record.turno_noche === true;
+  const punctuality = resolveBukEntryPunctuality(record, profile);
+  if (punctuality !== 'late') return 0;
+
+  const isNight = inferBukNightShift(record);
   const expectedStart =
     parseScheduleTimeMinutes(
       isNight
         ? profile.scheduleNightStart ?? '20:00'
         : profile.scheduleStart ?? '08:00'
-    ) ?? (isNight ? 19 * 60 : 8 * 60);
+    ) ?? (isNight ? 20 * 60 : 8 * 60);
   const tolerance = profile.scheduleToleranceMinutes ?? 10;
   const deadline = expectedStart + tolerance;
-  if (entradaMin <= deadline) return 0;
-  return entradaMin - deadline;
+  return Math.max(0, entradaMin - deadline);
 }
 
 /** Marca de entrada en Buk: entrada_format (fecha+hora) o timestamp entrada. */
@@ -536,7 +574,8 @@ function recordMatchesSede(
   // Prioridad 1: ID dispositivo (misma fuente que el organigrama operativo).
   const device = normalizeDispositivoId(r.dispositivo);
   if (device) {
-    // Dispositivo compartido SB/Memorial: cobertura sin sedeBase solo cuenta en primaria (San Borja).
+    // Dispositivo compartido SB/Memorial: en cobertura (sin sedeBase) solo cuenta en primaria
+    // para no duplicar presentes. El organigrama vivo afina con sedeBase del staff.
     if (device === 'UDP3244800556') {
       return sedeKey === normalizeSedeKey('San Borja');
     }

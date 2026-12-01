@@ -18,6 +18,7 @@ import {
   Gauge,
   Trash2,
   Settings,
+  FileText,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -82,6 +83,7 @@ import {
 } from '../ui/select';
 import { Textarea } from '../ui/textarea';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
+import { DataTablePaginationBar } from '../data-table/ClientDataTable';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
 import {
@@ -92,6 +94,7 @@ import {
 import { FleetSedeField, useFleetSedeOptions } from './FleetSedeField';
 import { FleetFuelBulkImport } from './FleetFuelBulkImport';
 import { FleetDriverSelect, useFleetChoferOptions } from './FleetDriverSelect';
+import { FleetVehicleDocumentField } from './FleetVehicleDocumentField';
 import type { FleetChoferOption } from '../../utils/fleetChoferOptions';
 import { applyFleetDatasetChange, type FleetPersistFn } from '../../utils/fleetPersist';
 import { useModuleSurfaces } from '../../utils/moduleSurfaces';
@@ -635,6 +638,10 @@ function FleetVehiclesSection({
       technicalInspectionDue: form.technicalInspectionDue || undefined,
       insuranceDue: form.insuranceDue || undefined,
       insuranceCompany: form.insuranceCompany?.trim() || undefined,
+      soatDocument: form.soatDocument?.dataUrl ? form.soatDocument : undefined,
+      insurancePolicyDocument: form.insurancePolicyDocument?.dataUrl
+        ? form.insurancePolicyDocument
+        : undefined,
       registrationDue: form.registrationDue || undefined,
       nextServiceKm: form.nextServiceKm ? Number(form.nextServiceKm) : undefined,
       nextOilChangeDate: form.nextOilChangeDate || undefined,
@@ -712,7 +719,7 @@ function FleetVehiclesSection({
                   )}
                 </p>
               )}
-              {(v.insuranceDue || v.technicalInspectionDue) && (
+              {(v.insuranceDue || v.technicalInspectionDue || v.soatDocument || v.insurancePolicyDocument) && (
                 <div className="flex flex-wrap gap-2 pt-2">
                   {v.insuranceDue && (
                     <span className="rounded-md bg-teal-500/15 px-2 py-1 border border-teal-500/25 text-teal-700 dark:text-teal-200">
@@ -724,15 +731,23 @@ function FleetVehiclesSection({
                       Rev. técnica · {v.technicalInspectionDue}
                     </span>
                   )}
+                  {v.soatDocument?.dataUrl ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 border border-emerald-500/25 text-emerald-700 dark:text-emerald-200">
+                      <FileText className="h-3 w-3" /> SOAT adjunto
+                    </span>
+                  ) : null}
+                  {v.insurancePolicyDocument?.dataUrl ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/15 px-2 py-1 border border-violet-500/25 text-violet-700 dark:text-violet-200">
+                      <FileText className="h-3 w-3" /> Póliza adjunta
+                    </span>
+                  ) : null}
                 </div>
               )}
               <div className="flex gap-2 pt-2 flex-wrap">
-                {canEdit ? (
-                  <Button variant="outline" size="sm" className="h-8" onClick={() => openEdit(v)}>
-                    <Pencil className="h-3.5 w-3.5 mr-1" />
-                    Detalle / editar
-                  </Button>
-                ) : null}
+                <Button variant="outline" size="sm" className="h-8" onClick={() => openEdit(v)}>
+                  <Pencil className="h-3.5 w-3.5 mr-1" />
+                  {canEdit ? 'Detalle / editar' : 'Ver detalle'}
+                </Button>
                 {canDelete ? (
                   <Button variant="ghost" size="sm" className="h-8 text-red-500 hover:text-red-600 hover:bg-red-500/10" onClick={() => removeVehicle(v)}>
                     Eliminar
@@ -855,14 +870,34 @@ function FleetVehiclesSection({
               <Label className="text-slate-300">Aseguradora</Label>
               <Input value={form.insuranceCompany ?? ''} onChange={(e) => setForm((f) => ({ ...f, insuranceCompany: e.target.value }))} />
             </div>
+            <FleetVehicleDocumentField
+              label="Documento SOAT"
+              hint="Foto o PDF del SOAT vigente del vehículo."
+              value={form.soatDocument}
+              onChange={(doc) => setForm((f) => ({ ...f, soatDocument: doc }))}
+              disabled={!(canAdd || canEdit)}
+            />
+            <FleetVehicleDocumentField
+              label="Póliza de seguro"
+              hint="Foto o PDF de la póliza / certificado de seguro."
+              value={form.insurancePolicyDocument}
+              onChange={(doc) => setForm((f) => ({ ...f, insurancePolicyDocument: doc }))}
+              disabled={!(canAdd || canEdit)}
+            />
             <div className="space-y-1.5 sm:col-span-2">
               <Label className="text-slate-300">Notas internas</Label>
               <Textarea value={form.notes ?? ''} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} rows={2} />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
-            <Button data-testid="fleet-save-vehicle" onClick={save} className="bg-teal-600 hover:bg-teal-500">{editing ? 'Guardar cambios' : 'Registrar vehículo'}</Button>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              {canAdd || canEdit ? 'Cancelar' : 'Cerrar'}
+            </Button>
+            {canAdd || canEdit ? (
+              <Button data-testid="fleet-save-vehicle" onClick={save} className="bg-teal-600 hover:bg-teal-500">
+                {editing ? 'Guardar cambios' : 'Registrar vehículo'}
+              </Button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1004,7 +1039,23 @@ function FleetMaintenanceSection({
     await applyFleetDatasetChange(setDataset, onPersistDataset, next, 'Mantenimiento eliminado.');
   };
 
-  const rows = [...dataset.maintenance].sort((a, b) => parseISO(b.date).getTime() - parseISO(a.date).getTime());
+  const rows = useMemo(
+    () =>
+      [...dataset.maintenance].sort(
+        (a, b) => parseISO(b.date).getTime() - parseISO(a.date).getTime()
+      ),
+    [dataset.maintenance]
+  );
+  const [maintPage, setMaintPage] = useState(1);
+  const [maintPageSize, setMaintPageSize] = useState(25);
+  const maintTotalPages = Math.max(1, Math.ceil(rows.length / maintPageSize));
+  useEffect(() => {
+    setMaintPage((p) => Math.min(p, maintTotalPages));
+  }, [maintTotalPages]);
+  const pagedRows = useMemo(() => {
+    const start = (Math.max(1, maintPage) - 1) * maintPageSize;
+    return rows.slice(start, start + maintPageSize);
+  }, [rows, maintPage, maintPageSize]);
 
   return (
     <>
@@ -1030,7 +1081,7 @@ function FleetMaintenanceSection({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((r) => {
+            {pagedRows.map((r) => {
               const v = dataset.vehicles.find((x) => x.id === r.vehicleId);
               const tot = Number(r.laborCost) + Number(r.partsCost);
               return (
@@ -1065,6 +1116,36 @@ function FleetMaintenanceSection({
           </TableBody>
         </Table>
       </ScrollArea>
+      {rows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-sm">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>
+              Mostrando {Math.min(rows.length, (maintPage - 1) * maintPageSize + 1)}–
+              {Math.min(rows.length, maintPage * maintPageSize)} de {rows.length} mantenimientos
+            </span>
+            <select
+              aria-label="Mantenimientos por página"
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+              value={maintPageSize}
+              onChange={(ev) => {
+                setMaintPageSize(Number(ev.target.value) || 25);
+                setMaintPage(1);
+              }}
+            >
+              {[25, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n} / pág.
+                </option>
+              ))}
+            </select>
+          </div>
+          <DataTablePaginationBar
+            page={maintPage}
+            totalPages={maintTotalPages}
+            onPageChange={setMaintPage}
+          />
+        </div>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto max-w-lg">
@@ -1326,6 +1407,24 @@ function FleetFuelSection({
 
   const consVid = chartVid ? vehicleConsumptionLPer100(dataset, chartVid) : null;
 
+  const sortedFuelEntries = useMemo(
+    () =>
+      [...dataset.fuelEntries].sort(
+        (a, b) => parseISO(b.date).getTime() - parseISO(a.date).getTime()
+      ),
+    [dataset.fuelEntries]
+  );
+  const [fuelPage, setFuelPage] = useState(1);
+  const [fuelPageSize, setFuelPageSize] = useState(25);
+  const fuelTotalPages = Math.max(1, Math.ceil(sortedFuelEntries.length / fuelPageSize));
+  useEffect(() => {
+    setFuelPage((p) => Math.min(p, fuelTotalPages));
+  }, [fuelTotalPages]);
+  const pagedFuelEntries = useMemo(() => {
+    const start = (Math.max(1, fuelPage) - 1) * fuelPageSize;
+    return sortedFuelEntries.slice(start, start + fuelPageSize);
+  }, [sortedFuelEntries, fuelPage, fuelPageSize]);
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap justify-between gap-2">
@@ -1394,7 +1493,7 @@ function FleetFuelSection({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {[...dataset.fuelEntries].sort((a,b)=>parseISO(b.date).getTime()-parseISO(a.date).getTime()).map((r) => {
+            {pagedFuelEntries.map((r) => {
               const v = dataset.vehicles.find((x)=>x.id===r.vehicleId);
               const pl = v?.plate ?? '?';
               return (
@@ -1426,6 +1525,37 @@ function FleetFuelSection({
           </TableBody>
         </Table>
       </ScrollArea>
+      {sortedFuelEntries.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-sm">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>
+              Mostrando {Math.min(sortedFuelEntries.length, (fuelPage - 1) * fuelPageSize + 1)}–
+              {Math.min(sortedFuelEntries.length, fuelPage * fuelPageSize)} de{' '}
+              {sortedFuelEntries.length} repostajes
+            </span>
+            <select
+              aria-label="Repostajes por página"
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+              value={fuelPageSize}
+              onChange={(ev) => {
+                setFuelPageSize(Number(ev.target.value) || 25);
+                setFuelPage(1);
+              }}
+            >
+              {[25, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n} / pág.
+                </option>
+              ))}
+            </select>
+          </div>
+          <DataTablePaginationBar
+            page={fuelPage}
+            totalPages={fuelTotalPages}
+            onPageChange={setFuelPage}
+          />
+        </div>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

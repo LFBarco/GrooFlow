@@ -6,9 +6,16 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { mergeSystemSettings } from '../../data/initialData';
 import type { SystemSettings } from '../../types';
 import { mergeAsistenciaSettings, mergeAsistenciaStaffLists } from '../../utils/asistenciaData';
+import {
+  ASISTENCIA_SETTINGS_KV_KEY,
+  mergeBukPreferRealToken,
+  mergeSedeProfilesPreferRicher,
+  resolveAsistenciaSettings,
+} from '../../utils/asistenciaPersistence';
+import { isBukAsistenciaTokenRedacted, normalizeBukToken } from '../../utils/bukAsistenciaApi';
 import { isMissingTableError, isProductionSqlEnabled } from './sqlDomainUtils';
 
-import type { AsistenciaOrgRequirement } from '../../types/asistencia';
+import type { AsistenciaOrgRequirement, AsistenciaSettings } from '../../types/asistencia';
 
 const SETTINGS_SYSTEM_KEY = 'settings:system';
 
@@ -31,11 +38,6 @@ export function mergeSystemSettingsSqlAndKv(
   const fromSql = mergeSystemSettings(sql);
   const fromKv = mergeSystemSettings(kv);
   const staff = mergeAsistenciaStaffLists(fromKv.asistencia?.staff, fromSql.asistencia?.staff);
-  const sedeProfiles = mergeByKey(
-    fromKv.asistencia?.sedeProfiles,
-    fromSql.asistencia?.sedeProfiles,
-    (p) => p.sedeName
-  );
   const sedeMappings = mergeByKey(
     fromKv.asistencia?.sedeMappings,
     fromSql.asistencia?.sedeMappings,
@@ -57,16 +59,20 @@ export function mergeSystemSettingsSqlAndKv(
     (r) => r.id
   ) as AsistenciaOrgRequirement[];
 
+  const sedeProfilesMerged = mergeSedeProfilesPreferRicher(
+    fromKv.asistencia?.sedeProfiles,
+    fromSql.asistencia?.sedeProfiles
+  );
   const asistencia = mergeAsistenciaSettings({
     ...fromKv.asistencia,
     ...fromSql.asistencia,
     staff,
-    sedeProfiles,
+    sedeProfiles: sedeProfilesMerged,
     sedeMappings,
     costCenterSedeMappings,
     dispositivoSedeMappings,
     requirements,
-    buk: { ...fromKv.asistencia?.buk, ...fromSql.asistencia?.buk },
+    buk: mergeBukPreferRealToken(fromKv.asistencia?.buk, fromSql.asistencia?.buk),
   });
 
   return mergeSystemSettings({
@@ -129,6 +135,27 @@ export async function loadAppKvKey<T>(
   return { ok: true, data: data.value as T, empty: false };
 }
 
+/** Quita máscaras de token antes de escribir en Supabase (no hay merge_keep_secrets ahí). */
+export function sanitizeAsistenciaForSqlWrite(
+  incoming: AsistenciaSettings,
+  previous?: AsistenciaSettings | null
+): AsistenciaSettings {
+  const merged = resolveAsistenciaSettings(incoming, previous ?? undefined);
+  const tok = normalizeBukToken(merged.buk?.apiToken ?? '');
+  if (isBukAsistenciaTokenRedacted(tok)) {
+    const prevTok = normalizeBukToken(previous?.buk?.apiToken ?? '');
+    if (!isBukAsistenciaTokenRedacted(prevTok)) {
+      return {
+        ...merged,
+        buk: { ...merged.buk, apiToken: prevTok },
+      };
+    }
+    const { apiToken: _omit, ...bukRest } = merged.buk ?? {};
+    return { ...merged, buk: bukRest };
+  }
+  return merged;
+}
+
 export async function saveAppKvKey(
   client: SupabaseClient,
   key: string,
@@ -138,10 +165,18 @@ export async function saveAppKvKey(
   if (!userId) {
     return { ok: false, errors: ['Sin sesión de usuario (auth.uid)'] };
   }
+  let payload = value;
+  if (key === ASISTENCIA_SETTINGS_KV_KEY && value && typeof value === 'object') {
+    const prevLoad = await loadAppKvKey<AsistenciaSettings>(client, key);
+    payload = sanitizeAsistenciaForSqlWrite(
+      value as AsistenciaSettings,
+      prevLoad.data
+    );
+  }
   const { error } = await client.from('app_kv').upsert(
     {
       key,
-      value: value as Record<string, unknown>,
+      value: payload as Record<string, unknown>,
       updated_at: new Date().toISOString(),
     },
     { onConflict: 'key' }
@@ -205,6 +240,30 @@ export async function resolveAppKvFromSql<T>(
         kvValue as Partial<SystemSettings>
       );
       if (userId) await migrateAppKvKey(client, key, merged, userId);
+      return merged as T;
+    }
+    // settings:asistencia: fusionar SQL + Hostinger KV (no dejar que un blob SQL delgado borre token/organigrama).
+    if (
+      key === ASISTENCIA_SETTINGS_KV_KEY &&
+      kvValue != null &&
+      !isEmpty(kvValue) &&
+      typeof sqlLoad.data === 'object' &&
+      typeof kvValue === 'object' &&
+      !Array.isArray(sqlLoad.data) &&
+      !Array.isArray(kvValue)
+    ) {
+      const merged = resolveAsistenciaSettings(
+        sqlLoad.data as Partial<AsistenciaSettings>,
+        kvValue as Partial<AsistenciaSettings>
+      );
+      if (userId) {
+        await migrateAppKvKey(
+          client,
+          key,
+          sanitizeAsistenciaForSqlWrite(merged, sqlLoad.data as AsistenciaSettings),
+          userId
+        );
+      }
       return merged as T;
     }
     return sqlLoad.data;

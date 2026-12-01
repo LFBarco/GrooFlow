@@ -31,15 +31,11 @@ import {
   fetchExtornosCapabilities,
   fetchExtornosStats,
   fetchExtornosTemplate,
-  fetchMyExtornoFirma,
   fileToDataUrl,
   getExtorno,
-  listExtornoFirmas,
   listExtornoPlantillas,
   listExtornos,
-  saveMyExtornoFirma,
   transitionExtorno,
-  type ExtornoFirmaGuardada,
 } from '../../utils/extornosApi';
 import {
   EXTORNO_ESTADO_LABEL,
@@ -68,7 +64,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { Textarea } from '../ui/textarea';
 import { cn } from '../ui/utils';
-import { ExtornoFirmasPanel } from './ExtornoFirmasPanel';
 import { ExtornoNominaEditor } from './ExtornoNominaEditor';
 import { ExtornoPlantillasPanel } from './ExtornoPlantillasPanel';
 import { ExtornoSolicitudDialog } from './ExtornoSolicitudDialog';
@@ -201,8 +196,6 @@ export function ExtornosModule({
   const [detailLoading, setDetailLoading] = useState(false);
 
   const [reviewNote, setReviewNote] = useState('');
-  const [firma, setFirma] = useState<string | undefined>();
-  const [guardarFirma, setGuardarFirma] = useState(true);
   const [fechaRecepcion, setFechaRecepcion] = useState('');
   const [validacionNota, setValidacionNota] = useState('');
   const [busyAction, setBusyAction] = useState(false);
@@ -213,8 +206,6 @@ export function ExtornosModule({
   const [payComprobante, setPayComprobante] = useState<string | undefined>();
   const [payComprobanteNombre, setPayComprobanteNombre] = useState('');
   const [payNote, setPayNote] = useState('');
-  const [firmas, setFirmas] = useState<ExtornoFirmaGuardada[]>([]);
-  const [firmaId, setFirmaId] = useState('');
   const [miFirma, setMiFirma] = useState<FirmaPerfil | null>(null);
   const [firmarOpen, setFirmarOpen] = useState(false);
   const [previews, setPreviews] = useState<Record<string, { mime: string; dataUrl: string; nombre: string }>>({});
@@ -259,15 +250,6 @@ export function ExtornosModule({
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!canReview) return;
-    void fetchMyExtornoFirma()
-      .then((r) => {
-        if (r.hasFirma && r.dataUrl) setFirma(r.dataUrl);
-      })
-      .catch(() => undefined);
-  }, [canReview]);
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -357,19 +339,6 @@ export function ExtornosModule({
       const full = await getExtorno(item.id);
       setDetail(full);
       setAuditExtras(full.camposExtra ?? {});
-      if (canReview) {
-        try {
-          const saved = await listExtornoFirmas();
-          setFirmas(saved);
-          const pref = saved.find((f) => f.esPredeterminada) ?? saved[0];
-          if (pref && !firma) {
-            setFirmaId(pref.id);
-            setFirma(pref.dataUrl);
-          }
-        } catch {
-          /* catálogo opcional */
-        }
-      }
       const nextPrev: Record<string, { mime: string; dataUrl: string; nombre: string }> = {};
       await Promise.all(
         (full.adjuntos ?? []).map(async (a) => {
@@ -427,7 +396,6 @@ export function ExtornosModule({
       const item = await transitionExtorno(detail.id, {
         action,
         note: action === 'devolver' ? payNote : reviewNote || undefined,
-        firma: action === 'approve' && !modoFirma ? firma : undefined,
         modoFirma: modoFirma || undefined,
         fechaRecepcion: fechaRecepcion || undefined,
         validacionNota: validacionNota || undefined,
@@ -454,13 +422,6 @@ export function ExtornosModule({
                 : 'Actualizado'
       );
       await refreshAfter(item);
-      if (action === 'approve' && guardarFirma && firma) {
-        try {
-          await saveMyExtornoFirma(firma);
-        } catch {
-          /* ignore */
-        }
-      }
     } catch (e) {
       if (e instanceof ExtornosApiError) toast.error(e.message);
       else toast.error(e instanceof Error ? e.message : 'Error');
@@ -520,7 +481,7 @@ export function ExtornosModule({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Extornos</h1>
           <p className="text-sm text-muted-foreground">
-            Solicitud por sede → auditoría con firma → pago en tesorería → control KPI
+            Solicitud por sede → auditoría (firma desde Banco de firmas) → pago en tesorería → control KPI
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -555,7 +516,6 @@ export function ExtornosModule({
           <TabsTrigger value="cola">Mi cola</TabsTrigger>
           <TabsTrigger value="consulta">Consulta / tabla</TabsTrigger>
           <TabsTrigger value="kpi">KPI</TabsTrigger>
-          <TabsTrigger value="firmas">Firmas</TabsTrigger>
           {canConfigure ? <TabsTrigger value="plantilla">Formularios</TabsTrigger> : null}
         </TabsList>
 
@@ -846,10 +806,6 @@ export function ExtornosModule({
               <div>Monto total registrado: <strong>{formatExtornoMoney(stats.montoTotal)}</strong></div>
             </div>
           ) : null}
-        </TabsContent>
-
-        <TabsContent value="firmas" className="mt-3">
-          <ExtornoFirmasPanel onChange={setFirmas} />
         </TabsContent>
 
         {canConfigure ? (

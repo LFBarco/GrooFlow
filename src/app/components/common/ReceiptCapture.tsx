@@ -33,6 +33,33 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+/** Contenedor temporal en body: html5-qrcode falla si el nodo está hidden dentro de un Dialog. */
+async function scanQrFromImageFile(file: File): Promise<string | null> {
+  const tempId = `receipt-qr-file-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const host = document.createElement('div');
+  host.id = tempId;
+  host.style.cssText =
+    'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden';
+  document.body.appendChild(host);
+
+  let reader: Html5Qrcode | null = null;
+  try {
+    reader = new Html5Qrcode(tempId, { verbose: false });
+    // showImage=true mejora detección en fotos borrosas de facturas impresas.
+    const text = await reader.scanFile(file, true);
+    return String(text ?? '').trim() || null;
+  } catch {
+    return null;
+  } finally {
+    try {
+      reader?.clear();
+    } catch {
+      /* noop */
+    }
+    host.remove();
+  }
+}
+
 type Props = {
   /** Data URL de la foto/PDF actual ('' si no hay). */
   photo: string;
@@ -46,6 +73,8 @@ type Props = {
   photoHint?: string;
   documentLabel?: string;
   onProcessingChange?: (processing: boolean) => void;
+  /** Aviso al padre (p. ej. para no cerrar el Dialog de factura mientras se escanea). */
+  onScannerOpenChange?: (open: boolean) => void;
 };
 
 /** Botones «Tomar foto / subir PDF» y «Escanear QR» con lectura automática del QR desde la foto. */
@@ -59,6 +88,7 @@ export function ReceiptCapture({
   photoHint,
   documentLabel = 'boleta o factura',
   onProcessingChange,
+  onScannerOpenChange,
 }: Props) {
   const rawId = useId();
   const regionId = `receipt-qr-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -71,20 +101,15 @@ export function ReceiptCapture({
   const [scannerOpen, setScannerOpen] = useState(false);
   const isPdf = photo.startsWith('data:application/pdf');
 
+  const setScanner = (open: boolean) => {
+    setScannerOpen(open);
+    onScannerOpenChange?.(open);
+  };
+
   const tryReadQrFromFile = async (file: File) => {
-    let reader: Html5Qrcode | null = null;
-    try {
-      reader = new Html5Qrcode(regionId, { verbose: false });
-      const text = await reader.scanFile(file, false);
-      if (onQr(text)) toast.success('QR detectado en la foto: datos completados.');
-    } catch {
-      /* sin QR legible en la foto: se completa a mano */
-    } finally {
-      try {
-        reader?.clear();
-      } catch {
-        /* noop */
-      }
+    const text = await scanQrFromImageFile(file);
+    if (text && onQr(text)) {
+      toast.success('QR detectado en la foto: datos completados.');
     }
   };
 
@@ -113,7 +138,7 @@ export function ReceiptCapture({
   };
 
   const handleScan = (raw: string) => {
-    setScannerOpen(false);
+    setScanner(false);
     if (onQr(raw)) toast.success('Datos del comprobante leídos del QR.');
     else toast.error(`El código no corresponde a un QR de ${documentLabel} electrónica SUNAT.`);
   };
@@ -137,7 +162,11 @@ export function ReceiptCapture({
             {processing ? (
               <Loader2 className={cn(icon, 'animate-spin text-emerald-500')} />
             ) : photo && !isPdf ? (
-              <img src={photo} alt="Comprobante" className={cn('rounded-md object-contain', compact ? 'max-h-24' : 'max-h-40')} />
+              <img
+                src={photo}
+                alt="Comprobante"
+                className={cn('rounded-md object-contain', compact ? 'max-h-24' : 'max-h-40')}
+              />
             ) : photo && isPdf ? (
               <>
                 <FileText className={cn(icon, 'text-emerald-500')} />
@@ -165,7 +194,7 @@ export function ReceiptCapture({
         </div>
         <button
           type="button"
-          onClick={() => setScannerOpen(true)}
+          onClick={() => setScanner(true)}
           className={cn(
             'flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-sky-500/40 p-3 text-sm transition hover:bg-sky-500/5',
             box
@@ -185,18 +214,21 @@ export function ReceiptCapture({
         />
       </div>
       {error ? <p className="text-xs text-rose-600">{error}</p> : null}
-      <div id={regionId} className="hidden" />
+      {/* Reserva id legacy por si alguna ruta antigua lo referencia; el scan de archivo usa body. */}
+      <div id={regionId} className="hidden" aria-hidden />
       <InventoryQrScannerDialog
         open={scannerOpen}
-        onOpenChange={setScannerOpen}
+        onOpenChange={setScanner}
         onScan={handleScan}
         title={`Escanear QR de la ${documentLabel}`}
         description={
           documentLabel === 'factura'
-            ? 'Apunta la cámara al código QR impreso en la factura electrónica.'
-            : 'Apunta la cámara al código QR impreso en la factura o boleta electrónica.'
+            ? 'Apunta la cámara al código QR impreso en la factura electrónica. Si la cámara no abre, pega el texto del QR abajo.'
+            : 'Apunta la cámara al código QR impreso en la factura o boleta electrónica. Si la cámara no abre, pega el texto del QR abajo.'
         }
-        placeholder="Pega aquí el texto del QR"
+        placeholder="RUC|01|F001|123|…"
+        preserveCase
+        autofocusManual={false}
       />
     </div>
   );

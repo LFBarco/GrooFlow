@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { mergeSystemSettings } from '../data/initialData';
 import {
+  mergeBukPreferRealToken,
+  mergeSedeProfilesPreferRicher,
   patchAsistenciaSettings,
   resolveAsistenciaSettings,
   stripAsistenciaForSystemKv,
@@ -45,6 +47,38 @@ describe('stripAsistenciaForSystemKv', () => {
     const stripped = stripAsistenciaForSystemKv(settings);
     expect(stripped.businessName).toBe('Petmax');
     expect(stripped.asistencia).toBeUndefined();
+  });
+});
+
+describe('mergeBukPreferRealToken', () => {
+  it('no deja que ******** o vacío borren un token real', () => {
+    expect(mergeBukPreferRealToken({ apiToken: 'tok-real' }, { apiToken: '********' }).apiToken).toBe(
+      'tok-real'
+    );
+    expect(mergeBukPreferRealToken({ apiToken: 'tok-real' }, { apiToken: '' }).apiToken).toBe(
+      'tok-real'
+    );
+    expect(mergeBukPreferRealToken({ apiToken: '********' }, { apiToken: 'nuevo' }).apiToken).toBe(
+      'nuevo'
+    );
+  });
+});
+
+describe('mergeSedeProfilesPreferRicher', () => {
+  it('no pierde organigrama si el blob nuevo solo trae recinto', () => {
+    const rich = [
+      {
+        sedeName: 'Petmax',
+        areaOrder: ['admin', 'medica'],
+        customOrgColumns: [{ id: 'admin', label: 'Admin' }],
+        cargoByColumn: { admin: ['Gerente'] },
+      },
+    ];
+    const thin = [{ sedeName: 'Petmax', bukRecintoCode: 'R-1' }];
+    const merged = mergeSedeProfilesPreferRicher(rich, thin);
+    expect(merged[0]?.areaOrder).toEqual(['admin', 'medica']);
+    expect(merged[0]?.customOrgColumns).toHaveLength(1);
+    expect(merged[0]?.bukRecintoCode).toBe('R-1');
   });
 });
 
@@ -100,5 +134,12 @@ describe('resolveAsistenciaSettings', () => {
         { dispositivoId: 'UDP3244900226', sedeName: 'La Molina' },
       ])
     );
+  });
+
+  it('conserva token Buk real si la capa dedicada viene redactada', () => {
+    const legacy = { buk: { apiToken: 'secreto-ctrlit', enabled: true }, requirements: [] };
+    const dedicated = { buk: { apiToken: '********', enabled: true }, requirements: [] };
+    const resolved = resolveAsistenciaSettings(dedicated, legacy);
+    expect(resolved.buk?.apiToken).toBe('secreto-ctrlit');
   });
 });

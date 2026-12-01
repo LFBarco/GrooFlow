@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense, useTransition, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { pathToView, viewToPath, type ViewType, VIEW_REQUIRED_MODULE, DEFAULT_VIEW } from "./routes";
+import { pathToView, viewToPath, type ViewType, VIEW_REQUIRED_MODULE, DEFAULT_VIEW, parseEquipmentPublicCode } from "./routes";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { AccessDeniedPage } from "./pages/AccessDeniedPage";
 import { PasswordRecoveryPage, isPasswordRecoveryUrl } from "./pages/PasswordRecoveryPage";
+import { EquipmentPublicPage } from "./pages/EquipmentPublicPage";
 import { Transaction, Category, TransactionType, InvoiceDraft, Provider, Product, PurchaseRequest, RequestStatus, User, SystemSettings, PettyCashTransaction, PettyCashWeekClosure, PettyCashWeekPreClosure, PettyCashFundDelivery, SystemAlert, AlertThresholds, ChartOfAccountEntry } from "./types";
 import {
   getAllSedeNames,
@@ -16,7 +17,7 @@ import {
 import { normalizeSedeKey } from "./utils/gestionSedes";
 import { getBankAccounts } from "./utils/bankAccounts";
 import { Role, DEFAULT_ROLES } from "./components/users/types";
-import { initialStructure, ConfigStructure, initialSystemSettings, mergeSystemSettings, getSubcategories, mergeConfigStructure } from "./data/initialData";
+import { initialStructure, ConfigStructure, initialSystemSettings, mergeSystemSettings, mergePettyCashPrintCounters, getSubcategories, mergeConfigStructure } from "./data/initialData";
 import {
   DEMO_INITIAL_INVOICES,
   DEMO_INITIAL_PRODUCTS,
@@ -38,6 +39,11 @@ import {
   normalizeTreasurySubscriptions,
 } from "./components/treasury/normalizeTreasuryKv";
 import { mergeSystemSettingsSqlAndKv } from "./services/repository/appKvSql";
+import type { Prestamo } from "./types/prestamos";
+import {
+  removePrestamoCashFlowTransactions,
+  syncPrestamoCashFlowTransactions,
+} from "./utils/prestamosCashFlowSync";
 import { 
   LayoutDashboard, 
   ArrowUpCircle, 
@@ -108,6 +114,7 @@ import {
   DescuentosClinicaModule,
   PostgradosModule,
   ExtornosModule,
+  PrestamosModule,
   NominaDescuentosModule,
   BancoFirmasModule,
   TelefonosModule,
@@ -311,6 +318,12 @@ import {
   resolvePettyCashMeta,
   stripPettyCashMetaForSystemKv,
 } from "./utils/pettyCashMeta";
+import {
+  mergePettyCashPrintCountersMax,
+  mergePrintCountersIntoSettings,
+  normalizePettyCashPrintCounters,
+  PETTY_CASH_PRINT_COUNTERS_KV_KEY,
+} from "./utils/pettyCashPrintCounters";
 import { reconcilePettyCashMeta } from "./utils/pettyCashMetaReconcile";
 import {
   evaluatePettyCashWeekReopen,
@@ -550,6 +563,13 @@ export default function App() {
   const pettyCashKvLatestRef = useRef<PettyCashTransaction[]>([]);
   const pettyCashMetaKvLatestRef = useRef(extractPettyCashMeta(initialSystemSettings.pettyCash));
   const pettyCashMetaKvChainRef = useRef(KV_CHAIN_IDLE);
+  const pettyCashPrintCountersLatestRef = useRef(
+    mergePettyCashPrintCounters(initialSystemSettings.pettyCash?.printCounters)
+  );
+  const pettyCashPrintCountersChainRef = useRef(KV_CHAIN_IDLE);
+  const pettyCashPrintCountersCooldownUntilRef = useRef(0);
+  const skipPettyCashPrintCountersHydrateRef = useRef(false);
+  const pettyCashPrintCountersHydratedRef = useRef(true);
 
   const transactionsKvChainRef = useRef(KV_CHAIN_IDLE);
   const transactionsKvLatestRef = useRef<Transaction[]>(EMPTY_INITIAL_TRANSACTIONS);
@@ -580,6 +600,7 @@ export default function App() {
     providersKvChainRef.current = KV_CHAIN_IDLE;
     pettyCashKvChainRef.current = KV_CHAIN_IDLE;
     pettyCashMetaKvChainRef.current = KV_CHAIN_IDLE;
+    pettyCashPrintCountersChainRef.current = KV_CHAIN_IDLE;
     asistenciaKvChainRef.current = KV_CHAIN_IDLE;
     transactionsKvChainRef.current = KV_CHAIN_IDLE;
     configKvChainRef.current = KV_CHAIN_IDLE;
@@ -1305,7 +1326,11 @@ export default function App() {
 
     let applied = false;
     /** Poll frecuente de caja chica: no molestar con toast en cada ciclo. */
-    const quietRemoteToastKeys = new Set<string>(['data:pettyCash', PETTY_CASH_META_KV_KEY]);
+    const quietRemoteToastKeys = new Set<string>([
+      'data:pettyCash',
+      PETTY_CASH_META_KV_KEY,
+      PETTY_CASH_PRINT_COUNTERS_KV_KEY,
+    ]);
 
     const finish = (): boolean => {
       if (!applied) return false;
@@ -1348,9 +1373,13 @@ export default function App() {
           value as Partial<SystemSettings>,
           systemSettingsKvLatestRef.current
         );
-        const merged = mergePettyCashMetaIntoSettings(
+        const withMeta = mergePettyCashMetaIntoSettings(
           base,
           pettyCashMetaKvLatestRef.current
+        );
+        const merged = mergePrintCountersIntoSettings(
+          withMeta,
+          pettyCashPrintCountersLatestRef.current
         );
         if (kvPayloadsEqual(systemSettingsKvLatestRef.current, merged)) return false;
         systemSettingsKvLatestRef.current = merged;
@@ -1359,8 +1388,28 @@ export default function App() {
         applied = true;
         break;
       }
+      case PETTY_CASH_PRINT_COUNTERS_KV_KEY: {
+        if (!systemSettingsHydratedFromKvRef.current) return false;
+        if (skipPettyCashPrintCountersHydrateRef.current) return false;
+        if (Date.now() < pettyCashPrintCountersCooldownUntilRef.current) return false;
+        const remoteCounters = normalizePettyCashPrintCounters(value);
+        const mergedCounters = mergePettyCashPrintCountersMax(
+          pettyCashPrintCountersLatestRef.current,
+          remoteCounters
+        );
+        if (kvPayloadsEqual(pettyCashPrintCountersLatestRef.current, mergedCounters)) return false;
+        pettyCashPrintCountersLatestRef.current = mergedCounters;
+        const baseSettings = systemSettingsKvLatestRef.current;
+        const nextSettings = mergePrintCountersIntoSettings(baseSettings, mergedCounters);
+        if (kvPayloadsEqual(baseSettings, nextSettings)) return false;
+        systemSettingsKvLatestRef.current = nextSettings;
+        setSystemSettings(nextSettings);
+        applied = true;
+        break;
+      }
       case PETTY_CASH_META_KV_KEY: {
         if (!systemSettingsHydratedFromKvRef.current) return false;
+        if (Date.now() < systemSettingsKvCooldownUntilRef.current) return false;
         // Usar latestRef (no el prev de React): un setState stale pisaba accounting
         // (cuentas Cashback / IGV) justo después de asignarlas en Contabilidad.
         const baseSettings = systemSettingsKvLatestRef.current;
@@ -1625,6 +1674,7 @@ export default function App() {
       case 'data:fleet': {
         if (FLEET_USE_SQL) return false;
         if (!fleetHydratedFromKvRef.current) return false;
+        if (Date.now() < fleetKvCooldownUntilRef.current) return false;
         const next = normalizeFleetDataset(value as Partial<FleetDataset>);
         if (kvPayloadsEqual(fleetKvLatestRef.current, next)) return false;
         fleetKvLatestRef.current = next;
@@ -1636,6 +1686,7 @@ export default function App() {
       case 'data:inventory': {
         if (INVENTORY_USE_SQL) return false;
         if (!inventoryHydratedFromKvRef.current) return false;
+        if (Date.now() < inventoryKvCooldownUntilRef.current) return false;
         const next = normalizeInventoryDataset(value as Partial<InventoryDataset>);
         if (kvPayloadsEqual(inventoryKvLatestRef.current, next)) return false;
         inventoryKvLatestRef.current = next;
@@ -1677,6 +1728,16 @@ export default function App() {
     isAuthenticated && isDataLoaded && isRestBackend(),
     applyRemoteKvRef
   );
+
+  // Mantener ref de correlativos alineada con settings hidratados / remotos.
+  useEffect(() => {
+    if (!systemSettingsHydratedFromKvRef.current) return;
+    const fromSettings = mergePettyCashPrintCounters(systemSettings.pettyCash?.printCounters);
+    pettyCashPrintCountersLatestRef.current = mergePettyCashPrintCountersMax(
+      pettyCashPrintCountersLatestRef.current,
+      fromSettings
+    );
+  }, [systemSettings.pettyCash?.printCounters]);
 
   const applyFleetRemoteRef = useRef<((dataset: FleetDataset) => void) | null>(null);
   const fleetRemoteToastLastAtRef = useRef(0);
@@ -2244,7 +2305,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isDataLoaded, view]);
+  }, [isDataLoaded]);
 
   useEffect(() => {
     if (!isDataLoaded) return;
@@ -2705,6 +2766,29 @@ export default function App() {
     }
     return Array.from(m.values());
   }, [treasuryInvoices, treasuryPaidHistory]);
+
+  const syncPrestamoToCashFlow = useCallback(
+    async (prestamo: Prestamo) => {
+      const base = transactionsKvLatestRef.current ?? transactions;
+      const next = syncPrestamoCashFlowTransactions(base, prestamo);
+      const enabled = prestamo.cashFlowSync === true && Boolean(prestamo.cashFlowConcept?.trim());
+      const msg = enabled
+        ? `Flujo de caja: ${prestamo.cuotas?.length ?? 0} cuota(s) del crédito N° ${prestamo.nroCredito}`
+        : `Flujo de caja: egresos del crédito N° ${prestamo.nroCredito} desvinculados`;
+      await persistTransactionsNow(next, msg);
+    },
+    [persistTransactionsNow, transactions]
+  );
+
+  const removePrestamoFromCashFlow = useCallback(
+    async (prestamoId: string) => {
+      const base = transactionsKvLatestRef.current ?? transactions;
+      const next = removePrestamoCashFlowTransactions(base, prestamoId);
+      if (next.length === base.length) return;
+      await persistTransactionsNow(next, 'Egresos del préstamo quitados del flujo de caja');
+    },
+    [persistTransactionsNow, transactions]
+  );
 
   const handleUpsertCashFlowCell = useCallback(
     async (payload: {
@@ -3803,6 +3887,16 @@ export default function App() {
     );
   }
 
+  const publicEquipmentCode = parseEquipmentPublicCode(location.pathname);
+  if (publicEquipmentCode) {
+    return (
+      <div className="bg-background text-foreground transition-colors duration-500">
+        <EquipmentPublicPage code={publicEquipmentCode} />
+        <Toaster />
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <div className="bg-background text-foreground transition-colors duration-500">
@@ -4612,6 +4706,8 @@ export default function App() {
                     'Principal'
                   }
                   providers={providers}
+                  chartOfAccounts={chartOfAccounts}
+                  currentUserName={currentUser.name || currentUser.email || ''}
                 />
               </Suspense>
             </div>
@@ -4763,6 +4859,21 @@ export default function App() {
                   canConfigure={
                     isSuperAdmin || hasMenuAction(menuActions, 'Extornos', 'configurar', { isSuperAdmin })
                   }
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {view === 'prestamos' && (
+            <div className="animate-in fade-in duration-150">
+              <Suspense fallback={<RouteLoader />}>
+                <PrestamosModule
+                  canAdd={hasMenuAction(menuActions, 'Préstamos', 'agregar', { isSuperAdmin })}
+                  canEdit={hasMenuAction(menuActions, 'Préstamos', 'editar', { isSuperAdmin })}
+                  canDelete={hasMenuAction(menuActions, 'Préstamos', 'eliminar', { isSuperAdmin })}
+                  cashFlowConfig={config}
+                  onSyncCashFlow={syncPrestamoToCashFlow}
+                  onRemoveCashFlow={removePrestamoFromCashFlow}
                 />
               </Suspense>
             </div>
@@ -4993,14 +5104,55 @@ export default function App() {
                   onConfirmFundDelivery={handleConfirmPettyCashFundDelivery}
                   onConsumeOpeningCarry={handleConsumeOpeningCarry}
                   onRevokeFundDelivery={handleRevokePettyCashFundDelivery}
-                  onPettyCashSettingsPatch={(patch) =>
+                  onPettyCashSettingsPatch={(patch) => {
+                    // Correlativos: clave dedicada escribible por Caja Chica (no settings:system / Contabilidad).
+                    if (patch.printCounters) {
+                      const nextCounters = mergePettyCashPrintCountersMax(
+                        pettyCashPrintCountersLatestRef.current,
+                        patch.printCounters
+                      );
+                      pettyCashPrintCountersLatestRef.current = nextCounters;
+                      setSystemSettings((prev) => {
+                        const next = mergePrintCountersIntoSettings(prev, nextCounters);
+                        systemSettingsKvLatestRef.current = next;
+                        return next;
+                      });
+                      pettyCashPrintCountersCooldownUntilRef.current =
+                        Date.now() + PRODUCTION_REMOTE_COOLDOWN_MS;
+                      void persistKvDomainNow({
+                        kvKey: PETTY_CASH_PRINT_COUNTERS_KV_KEY,
+                        payload: nextCounters,
+                        refs: {
+                          hydratedFromKvRef: pettyCashPrintCountersHydratedRef,
+                          skipHydrateRef: skipPettyCashPrintCountersHydrateRef,
+                          cooldownUntilRef: pettyCashPrintCountersCooldownUntilRef,
+                          chainRef: pettyCashPrintCountersChainRef,
+                          latestRef: pettyCashPrintCountersLatestRef,
+                        },
+                        kvApplyGenerationRef,
+                        lastSaveErrorAtRef,
+                        errorMessage:
+                          'No se pudo guardar el correlativo del recibo en la nube.',
+                        sync: cloudSyncTrackerRef.current,
+                      }).then((ok) => {
+                        if (ok) {
+                          void backupAppKvAfterKvSave(
+                            PRODUCTION_USE_SQL,
+                            PETTY_CASH_PRINT_COUNTERS_KV_KEY,
+                            nextCounters,
+                            lastSaveErrorAtRef
+                          );
+                        }
+                      });
+                      return;
+                    }
                     handlePersistSystemSettings(
                       mergeSystemSettings({
                         ...systemSettings,
                         pettyCash: { ...systemSettings.pettyCash, ...patch },
                       })
-                    )
-                  }
+                    );
+                  }}
                   chartOfAccounts={chartOfAccounts}
                   accountingLinks={systemSettings.accounting ?? {}}
                   journalPettyCashTransactions={filteredPettyCashBySede}

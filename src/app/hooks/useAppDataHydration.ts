@@ -94,6 +94,11 @@ import {
   resolvePettyCashMeta,
 } from '../utils/pettyCashMeta';
 import {
+  mergePrintCountersIntoSettings,
+  normalizePettyCashPrintCounters,
+  PETTY_CASH_PRINT_COUNTERS_KV_KEY,
+} from '../utils/pettyCashPrintCounters';
+import {
   pettyCashMetaReconcileChanged,
   reconcilePettyCashMeta,
 } from '../utils/pettyCashMetaReconcile';
@@ -484,7 +489,12 @@ export function useAppDataHydration(deps: AppHydrationDeps): void {
                 sessionUserId
               );
             }
-            const merged = mergePettyCashMetaIntoSettings(mergedBase, resolvedMeta);
+            let merged = mergePettyCashMetaIntoSettings(mergedBase, resolvedMeta);
+            // Correlativos de recibo: clave dedicada (Caja Chica puede escribir) + legado en settings.
+            const dedicatedCounters = normalizePettyCashPrintCounters(
+              data[PETTY_CASH_PRINT_COUNTERS_KV_KEY]
+            );
+            merged = mergePrintCountersIntoSettings(merged, dedicatedCounters);
 
             if (data.__asistenciaKvFetchFailed) {
               toast.error(

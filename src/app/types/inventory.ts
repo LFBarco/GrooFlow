@@ -7,6 +7,9 @@ export type InventoryEquipmentKind = 'medical' | 'operational';
 /** Id de categoría (predefinida o personalizada en `categoryConfig`). */
 export type InventoryEquipmentCategory = string;
 
+/** Clasificación tributaria SUNAT (tabla depreciación Perú). */
+export type InventoryDepreciationClassId = string;
+
 export interface InventoryCategoryDef {
   id: string;
   label: string;
@@ -15,9 +18,39 @@ export interface InventoryCategoryDef {
   kind: InventoryEquipmentKind;
   active: boolean;
   sortOrder: number;
+  /** Clase SUNAT por defecto al elegir esta categoría. */
+  depreciationClassId?: InventoryDepreciationClassId;
+  /** Cuenta contable de Activo Fijo (clase 33, Nivel 5). */
+  fixedAssetAccount?: string;
+  /** Cuenta contable de Depreciación Acumulada (clase 39, Nivel 5). */
+  accumulatedDepreciationAccount?: string;
+  /** Cuenta contable de Gasto por Depreciación (clase 68, Nivel 5). */
+  depreciationExpenseAccount?: string;
 }
 
 export type InventoryEquipmentStatus = 'active' | 'maintenance' | 'critical' | 'inactive';
+
+/**
+ * Trazabilidad contable del equipo físico:
+ * - external_internal: factura en AF externo e interno (escenario A+B)
+ * - internal_only: solo contabilidad interna (escenario B)
+ * - physical_only: inventario físico sin factura / no AF (escenario C)
+ * - pending_accounting: alta operativa; falta registro en contabilidad
+ */
+export type InventoryAccountingOrigin =
+  | 'external_internal'
+  | 'internal_only'
+  | 'physical_only'
+  | 'pending_accounting';
+
+/** Motivo cuando no hay factura de activo fijo. */
+export type InventoryNoInvoiceReason =
+  | 'legacy'
+  | 'donation'
+  | 'consignment'
+  | 'below_threshold'
+  | 'missing_docs'
+  | 'other';
 
 export type InventoryConsignmentStatus =
   | 'active'
@@ -61,10 +94,39 @@ export interface InventoryEquipment {
   currentValue: number;
   usefulLifeYears?: number;
   depreciationAnnualPct?: number;
+  /** Clasificación SUNAT (Art. 22 Reglamento LIR) para depreciación. */
+  depreciationClassId?: InventoryDepreciationClassId;
+  /**
+   * Si true, no recalcular valor actual al cambiar fecha/costo/clase.
+   * Útil cuando contabilidad fija un valor distinto al teórico SUNAT.
+   */
+  depreciationManualOverride?: boolean;
+  /**
+   * Origen / conciliación contable. Equipos legacy sin dato se tratan como
+   * `pending_accounting` en filtros hasta clasificarlos.
+   */
+  accountingOrigin?: InventoryAccountingOrigin;
+  /** Si true, es AF contable (deprecia / entra a patrimonio). */
+  isAccountingFixedAsset?: boolean;
+  /** Serie-número de factura (ej. F001-123). */
+  invoiceNumber?: string;
+  invoiceDate?: string;
+  /** Código de activo fijo en contabilidad externa. */
+  externalAfCode?: string;
+  /** Código de activo fijo en contabilidad interna. */
+  internalAfCode?: string;
+  /** Motivo si origen = physical_only o sin factura. */
+  noInvoiceReason?: InventoryNoInvoiceReason | string;
   nextMaintenanceDate?: string;
   warrantyUntil?: string;
   providerId?: string;
   providerName?: string;
+  /** Fecha de baja del activo (yyyy-MM-dd). */
+  writeOffDate?: string;
+  /** Motivo de baja (id de catálogo o texto). */
+  writeOffReason?: string;
+  writeOffNotes?: string;
+  writeOffByName?: string;
   /** Equipo en consignación (propiedad del consignante). */
   isConsignment?: boolean;
   consignorProviderId?: string;
@@ -77,6 +139,10 @@ export interface InventoryEquipment {
   consignmentTerms?: string;
   consignmentReturnDate?: string;
   notes?: string;
+  /** Nombre de quien registró el equipo en el sistema. */
+  createdByName?: string;
+  /** Última fecha ISO en que se imprimió una etiqueta del equipo. */
+  lastLabelPrintedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -122,6 +188,12 @@ export interface InventoryKpis {
   consignmentCount: number;
   /** Valor actual solo de equipos propios (excluye consignación). */
   ownedCurrentValue: number;
+  /** Conciliación contable. */
+  accountingPending: number;
+  accountingExternalInternal: number;
+  accountingInternalOnly: number;
+  accountingPhysicalOnly: number;
+  accountingFixedAssetCount: number;
 }
 
 export interface InventoryComputedAlert {
@@ -131,5 +203,5 @@ export interface InventoryComputedAlert {
   equipmentCode?: string;
   title: string;
   detail: string;
-  kind: 'status' | 'maintenance' | 'warranty' | 'value' | 'consignment';
+  kind: 'status' | 'maintenance' | 'warranty' | 'value' | 'consignment' | 'accounting';
 }

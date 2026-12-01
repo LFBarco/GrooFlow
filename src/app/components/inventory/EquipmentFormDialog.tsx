@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import {
   Box,
   Calendar,
+  CircleMinus,
+  FileText,
   Handshake,
   MapPin,
   Package,
@@ -10,21 +12,44 @@ import {
 } from 'lucide-react';
 
 import type {
+  InventoryAccountingOrigin,
   InventoryCategoryDef,
   InventoryConsignmentStatus,
   InventoryDataset,
   InventoryEquipment,
+  InventoryNoInvoiceReason,
 } from '../../types/inventory';
-import type { Provider } from '../../types';
+import type { ChartOfAccountEntry, Provider } from '../../types';
+import { findChartEntryByCode } from '../../utils/chartOfAccountsHelpers';
 import { describeCodePattern } from '../../utils/inventoryCodeGenerator';
 import {
   getCategoryById,
   getCategoryLabel,
   getCategoryPrefix,
+  resolveEquipmentAccountingAccounts,
+  resolveEquipmentDepreciationClassId,
 } from '../../utils/inventoryCategoryConfig';
-import { formatEquipmentLocation, clearConsignmentFields, CONSIGNMENT_STATUS_LABELS } from '../../utils/inventoryData';
+import {
+  ACCOUNTING_ORIGIN_LABELS,
+  CONSIGNMENT_STATUS_LABELS,
+  NO_INVOICE_REASON_OPTIONS,
+  clearConsignmentFields,
+  defaultIsAccountingFixedAsset,
+  formatEquipmentLocation,
+  isEquipmentAccountingFixedAsset,
+  resolveAccountingOrigin,
+} from '../../utils/inventoryData';
+import {
+  PERU_DEPRECIATION_TABLE,
+  WRITE_OFF_REASON_OPTIONS,
+  calculateStraightLineDepreciation,
+  getPeruDepreciationClass,
+  writeOffReasonLabel,
+} from '../../utils/inventoryDepreciationPeru';
+import { formatCurrencyEs } from '../../utils/numberFormat';
 import { EquipmentQrPanel } from './EquipmentQrPanel';
 import {
+  AccountingOriginBadge,
   CategoryBadge,
   ConsignmentBadge,
   EquipmentStatusBadge,
@@ -57,6 +82,7 @@ type EquipmentFormDialogProps = {
   dataset: InventoryDataset;
   sedeOptions: string[];
   providers: Provider[];
+  chartOfAccounts?: ChartOfAccountEntry[];
   activeCategories: InventoryCategoryDef[];
   onOpenChange: (open: boolean) => void;
   onChange: (equipment: InventoryEquipment) => void;
@@ -65,6 +91,9 @@ type EquipmentFormDialogProps = {
   onDelete?: () => void;
   applyGeneratedCode: (draft: InventoryEquipment) => InventoryEquipment;
   canEdit?: boolean;
+  onLabelPrinted?: (equipmentId: string) => void;
+  /** Usuario que registra la baja. */
+  currentUserName?: string;
 };
 
 export function EquipmentFormDialog({
@@ -73,6 +102,7 @@ export function EquipmentFormDialog({
   dataset,
   sedeOptions,
   providers,
+  chartOfAccounts = [],
   activeCategories,
   onOpenChange,
   onChange,
@@ -81,26 +111,160 @@ export function EquipmentFormDialog({
   onDelete,
   applyGeneratedCode,
   canEdit = true,
+  onLabelPrinted,
+  currentUserName = '',
 }: EquipmentFormDialogProps) {
   if (!equipment) return null;
 
+  const applySunatDepreciation = (
+    base: InventoryEquipment,
+    opts?: { force?: boolean }
+  ): InventoryEquipment => {
+    if (base.isConsignment || !isEquipmentAccountingFixedAsset(base)) return base;
+    if (base.depreciationManualOverride && !opts?.force) return base;
+    if (base.status === 'inactive' && base.writeOffDate) {
+      return {
+        ...base,
+        currentValue: 0,
+        depreciationAnnualPct: base.depreciationAnnualPct,
+      };
+    }
+    const classId = resolveEquipmentDepreciationClassId(
+      dataset,
+      base.category,
+      base.depreciationClassId
+    );
+    const cls = getPeruDepreciationClass(classId);
+    const annualPct = cls?.annualPct ?? 10;
+    const calc = calculateStraightLineDepreciation({
+      purchaseValue: base.purchaseValue,
+      purchaseDate: base.purchaseDate,
+      annualPct,
+    });
+    return {
+      ...base,
+      depreciationClassId: classId,
+      depreciationAnnualPct: annualPct,
+      usefulLifeYears: calc.usefulLifeYears || cls?.usefulLifeYears,
+      currentValue: calc.bookValue,
+      depreciationManualOverride: false,
+    };
+  };
+
   const patch = (partial: Partial<InventoryEquipment>, regenCode = false) => {
-    const next = { ...equipment, ...partial };
+    let next = { ...equipment, ...partial };
+    if ('accountingOrigin' in partial && partial.accountingOrigin) {
+      const origin = partial.accountingOrigin;
+      if (!('isAccountingFixedAsset' in partial)) {
+        next.isAccountingFixedAsset = defaultIsAccountingFixedAsset(
+          origin,
+          next.isConsignment
+        );
+      }
+      if (origin === 'physical_only' && !next.noInvoiceReason && next.isConsignment) {
+        next.noInvoiceReason = 'consignment';
+      }
+    }
+    const depKeys = [
+      'purchaseDate',
+      'purchaseValue',
+      'depreciationClassId',
+      'category',
+      'isConsignment',
+      'accountingOrigin',
+      'isAccountingFixedAsset',
+    ] as const;
+    const touchesDep = depKeys.some((k) => k in partial);
+    if (touchesDep && !next.depreciationManualOverride) {
+      next = applySunatDepreciation(next);
+    }
     onChange(isNew && regenCode ? applyGeneratedCode(next) : next);
   };
 
   const categoryPrefix = getCategoryPrefix(dataset, equipment.category);
   const locationLabel = formatEquipmentLocation(equipment);
   const isConsignment = equipment.isConsignment === true;
+  const accountingOrigin = resolveAccountingOrigin(equipment);
+  const isAf = isEquipmentAccountingFixedAsset(equipment);
+  const needsInvoice =
+    accountingOrigin === 'external_internal' || accountingOrigin === 'internal_only';
+  const needsNoInvoiceReason =
+    accountingOrigin === 'physical_only' ||
+    (accountingOrigin === 'pending_accounting' && !isAf);
+  const depClassId = resolveEquipmentDepreciationClassId(
+    dataset,
+    equipment.category,
+    equipment.depreciationClassId
+  );
+  const inheritedAccounts = resolveEquipmentAccountingAccounts(
+    dataset,
+    equipment.category,
+    isConsignment
+  );
+  const formatInheritedAccount = (code?: string) => {
+    if (!code) return 'Sin configurar en categoría';
+    const entry = findChartEntryByCode(chartOfAccounts, code);
+    return entry ? `${entry.code} — ${entry.name}` : code;
+  };
+  const depClass = getPeruDepreciationClass(depClassId);
+  const depCalc = calculateStraightLineDepreciation({
+    purchaseValue: equipment.purchaseValue,
+    purchaseDate: equipment.purchaseDate,
+    annualPct: equipment.depreciationAnnualPct ?? depClass?.annualPct ?? 10,
+  });
+  const isWrittenOff = equipment.status === 'inactive' && Boolean(equipment.writeOffDate);
+
+  const registerWriteOff = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    onChange({
+      ...equipment,
+      status: 'inactive',
+      writeOffDate: equipment.writeOffDate || today,
+      writeOffReason: equipment.writeOffReason || 'end_of_life',
+      writeOffByName: equipment.writeOffByName || currentUserName.trim() || undefined,
+      currentValue: 0,
+      depreciationManualOverride: true,
+    });
+  };
+
+  const reverseWriteOff = () => {
+    const restored = applySunatDepreciation(
+      {
+        ...equipment,
+        status: 'active',
+        writeOffDate: undefined,
+        writeOffReason: undefined,
+        writeOffNotes: undefined,
+        writeOffByName: undefined,
+        depreciationManualOverride: false,
+      },
+      { force: true }
+    );
+    onChange(restored);
+  };
 
   const setConsignmentEnabled = (enabled: boolean) => {
     if (!enabled) {
-      onChange(clearConsignmentFields(equipment));
+      const cleared = clearConsignmentFields(equipment);
+      const origin = resolveAccountingOrigin(cleared);
+      onChange(
+        applySunatDepreciation(
+          {
+            ...cleared,
+            isAccountingFixedAsset: defaultIsAccountingFixedAsset(origin, false),
+            depreciationManualOverride: false,
+          },
+          { force: true }
+        )
+      );
       return;
     }
     onChange({
       ...equipment,
       isConsignment: true,
+      isAccountingFixedAsset: false,
+      accountingOrigin: equipment.accountingOrigin || 'physical_only',
+      noInvoiceReason: equipment.noInvoiceReason || 'consignment',
       consignmentStatus: equipment.consignmentStatus ?? 'active',
     });
   };
@@ -127,6 +291,7 @@ export function EquipmentFormDialog({
                 label={getCategoryLabel(dataset, equipment.category)}
               />
               <EquipmentStatusBadge status={equipment.status} />
+              <AccountingOriginBadge origin={accountingOrigin} />
               {isConsignment ? (
                 <ConsignmentBadge status={equipment.consignmentStatus ?? 'active'} />
               ) : null}
@@ -159,6 +324,10 @@ export function EquipmentFormDialog({
                         {
                           category: v,
                           kind: cat?.kind ?? equipment.kind,
+                          depreciationClassId:
+                            cat?.depreciationClassId ||
+                            resolveEquipmentDepreciationClassId(dataset, v, undefined),
+                          depreciationManualOverride: false,
                         },
                         true
                       );
@@ -295,6 +464,186 @@ export function EquipmentFormDialog({
             </FormSection>
 
             <FormSection
+              icon={FileText}
+              title="3. Documentación contable / AF"
+              description="El activo debería pasar primero por contabilidad; clasifique el escenario A/B/C"
+            >
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <FormField
+                  label="Origen contable"
+                  required
+                  hint="Externo+interno · solo interno · solo físico · pendiente"
+                >
+                  <Select
+                    value={accountingOrigin}
+                    onValueChange={(v) =>
+                      patch({ accountingOrigin: v as InventoryAccountingOrigin })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(ACCOUNTING_ORIGIN_LABELS) as InventoryAccountingOrigin[]).map(
+                        (k) => (
+                          <SelectItem key={k} value={k}>
+                            {ACCOUNTING_ORIGIN_LABELS[k]}
+                          </SelectItem>
+                        )
+                      )}
+                    </SelectContent>
+                  </Select>
+                </FormField>
+                <FormField
+                  label="¿Es activo fijo contable?"
+                  hint="Si es AF, entra a depreciación SUNAT / patrimonio"
+                >
+                  <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 h-10">
+                    <span className="text-sm text-muted-foreground">
+                      {isAf ? 'Sí · deprecia' : 'No · solo inventario'}
+                    </span>
+                    <Switch
+                      checked={isAf}
+                      disabled={isConsignment || !canEdit}
+                      onCheckedChange={(v) => patch({ isAccountingFixedAsset: v })}
+                      aria-label="Es activo fijo contable"
+                    />
+                  </div>
+                </FormField>
+                <FormField label="Nº factura" hint="Serie-número (ej. F001-245)">
+                  <Input
+                    className="font-mono text-sm"
+                    placeholder="F001-000123"
+                    value={equipment.invoiceNumber || ''}
+                    onChange={(e) => patch({ invoiceNumber: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="Fecha factura">
+                  <Input
+                    type="date"
+                    value={equipment.invoiceDate || ''}
+                    onChange={(e) => patch({ invoiceDate: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="Código AF externo" hint="Del contador / AF externo">
+                  <Input
+                    className="font-mono text-sm"
+                    placeholder="Ej. AF-2024-018"
+                    value={equipment.externalAfCode || ''}
+                    onChange={(e) => patch({ externalAfCode: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="Código AF interno" hint="Registro contable interno">
+                  <Input
+                    className="font-mono text-sm"
+                    placeholder="Ej. INT-AF-042"
+                    value={equipment.internalAfCode || ''}
+                    onChange={(e) => patch({ internalAfCode: e.target.value })}
+                  />
+                </FormField>
+                {needsNoInvoiceReason ? (
+                  <FormField label="Motivo sin factura" required={accountingOrigin === 'physical_only'}>
+                    <Select
+                      value={equipment.noInvoiceReason || 'legacy'}
+                      onValueChange={(v) =>
+                        patch({ noInvoiceReason: v as InventoryNoInvoiceReason })
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {NO_INVOICE_REASON_OPTIONS.map((r) => (
+                          <SelectItem key={r.id} value={r.id}>
+                            {r.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                ) : null}
+                {providers.length > 0 ? (
+                  <FormField label="Proveedor de compra" hint="Factura / adquisición">
+                    <Select
+                      value={equipment.providerId || 'none'}
+                      onValueChange={(v) => {
+                        const p = providers.find((x) => x.id === v);
+                        patch({
+                          providerId: v === 'none' ? undefined : v,
+                          providerName: p?.name,
+                        });
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Sin proveedor" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Sin proveedor</SelectItem>
+                        {providers.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
+                ) : (
+                  <FormField label="Proveedor de compra">
+                    <Input
+                      placeholder="Razón social"
+                      value={equipment.providerName || ''}
+                      onChange={(e) => patch({ providerName: e.target.value })}
+                    />
+                  </FormField>
+                )}
+              </div>
+              {needsInvoice && !equipment.invoiceNumber?.trim() ? (
+                <p className="text-xs text-amber-700 dark:text-amber-400 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2">
+                  Origen AF sin nº de factura: complete la factura para conciliar con contabilidad.
+                </p>
+              ) : null}
+              {accountingOrigin === 'pending_accounting' ? (
+                <p className="text-xs text-sky-700 dark:text-sky-400 rounded-md border border-sky-500/25 bg-sky-500/5 px-3 py-2">
+                  Flujo recomendado: registrar primero en contabilidad y luego completar factura y códigos AF aquí.
+                </p>
+              ) : null}
+              {!inheritedAccounts.applies ? (
+                <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 px-3 py-2.5 text-xs text-violet-900 dark:text-violet-200">
+                  <p className="font-medium">Cuentas contables (33 / 39 / 68): No aplica — Equipo en consignación</p>
+                  <p className="text-muted-foreground mt-0.5">
+                    El bien es propiedad del consignante; no se registra cuenta de Activo Fijo (33), Depreciación Acumulada (39) ni Gasto por Depreciación (68).
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-lg border bg-muted/30 px-3 py-2.5 text-xs space-y-1.5">
+                  <p className="font-medium text-foreground">
+                    Cuentas contables heredadas de la categoría «{getCategoryLabel(dataset, equipment.category)}»
+                  </p>
+                  <div className="grid sm:grid-cols-3 gap-2 text-muted-foreground">
+                    <div>
+                      <span className="block text-[10px] uppercase tracking-wide">Activo Fijo (33)</span>
+                      <span className="font-mono text-foreground">
+                        {formatInheritedAccount(inheritedAccounts.fixedAssetAccount)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] uppercase tracking-wide">Dep. Acumulada (39)</span>
+                      <span className="font-mono text-foreground">
+                        {formatInheritedAccount(inheritedAccounts.accumulatedDepreciationAccount)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] uppercase tracking-wide">Gasto Depreciación (68)</span>
+                      <span className="font-mono text-foreground">
+                        {formatInheritedAccount(inheritedAccounts.depreciationExpenseAccount)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </FormSection>
+
+            <FormSection
               icon={Handshake}
               title="Consignación"
               description="Marque si el equipo no es propiedad de la clínica"
@@ -422,15 +771,41 @@ export function EquipmentFormDialog({
 
             <FormSection
               icon={Calendar}
-              title="4. Valor y vida útil"
+              title="4. Valor y depreciación SUNAT"
               description={
-                isConsignment
-                  ? 'Valor referencial (seguro); no se incluye en depreciación patrimonial'
-                  : 'Compra, depreciación y garantía'
+                isConsignment || !isAf
+                  ? 'Valor referencial; no se incluye en depreciación patrimonial (no AF / consignación)'
+                  : 'Clasificación tributaria Perú 2026 → tasa y valor en libros'
               }
             >
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                <FormField label="Fecha de compra">
+                <FormField
+                  label="Clasificación SUNAT"
+                  hint={depClass ? `${depClass.legalRef} · ${depClass.fixedRate ? 'tasa fija' : 'máximo'} ${depClass.annualPct}%` : undefined}
+                >
+                  <Select
+                    value={depClassId}
+                    disabled={isConsignment || !isAf || !canEdit}
+                    onValueChange={(v) =>
+                      patch({
+                        depreciationClassId: v,
+                        depreciationManualOverride: false,
+                      })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Seleccionar clase" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PERU_DEPRECIATION_TABLE.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.label} ({c.annualPct}%)
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormField>
+                <FormField label="Fecha de compra / puesta en uso">
                   <Input
                     type="date"
                     value={equipment.purchaseDate || ''}
@@ -448,14 +823,24 @@ export function EquipmentFormDialog({
                     }
                   />
                 </FormField>
-                <FormField label="Valor actual (S/)">
+                <FormField
+                  label="Valor actual / libros (S/)"
+                  hint={
+                    equipment.depreciationManualOverride
+                      ? 'Manual: no se recalcula al cambiar fecha o clase'
+                      : 'Calculado automáticamente (línea recta SUNAT)'
+                  }
+                >
                   <Input
                     type="number"
                     min={0}
                     step="0.01"
                     value={equipment.currentValue}
                     onChange={(e) =>
-                      patch({ currentValue: Number(e.target.value) || 0 })
+                      patch({
+                        currentValue: Number(e.target.value) || 0,
+                        depreciationManualOverride: true,
+                      })
                     }
                   />
                 </FormField>
@@ -463,18 +848,19 @@ export function EquipmentFormDialog({
                   <Input
                     type="number"
                     min={0}
-                    placeholder="5"
+                    placeholder="10"
                     value={equipment.usefulLifeYears ?? ''}
                     onChange={(e) =>
                       patch({
                         usefulLifeYears: e.target.value
                           ? Number(e.target.value)
                           : undefined,
+                        depreciationManualOverride: true,
                       })
                     }
                   />
                 </FormField>
-                <FormField label="Depreciación anual (%)" hint="Opcional">
+                <FormField label="Depreciación anual (%)" hint="Tope SUNAT de la clase">
                   <Input
                     type="number"
                     min={0}
@@ -486,6 +872,7 @@ export function EquipmentFormDialog({
                         depreciationAnnualPct: e.target.value
                           ? Number(e.target.value)
                           : undefined,
+                        depreciationManualOverride: true,
                       })
                     }
                   />
@@ -498,11 +885,137 @@ export function EquipmentFormDialog({
                   />
                 </FormField>
               </div>
+
+              {!isConsignment && isAf && (
+                <div className="rounded-lg border bg-emerald-500/5 border-emerald-500/25 px-3 py-2.5 text-sm space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      Acumulada teórica:{' '}
+                      <span className="font-semibold text-foreground">
+                        {formatCurrencyEs(depCalc.accumulatedDepreciation)}
+                      </span>
+                      {' · '}
+                      {depCalc.monthsElapsed} mes(es) · valor teórico{' '}
+                      <span className="font-semibold text-foreground">
+                        {formatCurrencyEs(depCalc.bookValue)}
+                      </span>
+                      {depCalc.fullyDepreciated ? ' · totalmente depreciado' : ''}
+                    </p>
+                    {canEdit && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          onChange(applySunatDepreciation(equipment, { force: true }))
+                        }
+                      >
+                        Recalcular SUNAT
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </FormSection>
+
+            <FormSection
+              icon={CircleMinus}
+              title="5. Baja del activo"
+              description="Retiro contable/operativo del equipo (estado inactivo)"
+            >
+              {isWrittenOff ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-3 space-y-3">
+                  <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
+                    Equipo dado de baja
+                    {equipment.writeOffDate ? ` el ${equipment.writeOffDate}` : ''}
+                    {equipment.writeOffReason
+                      ? ` · ${writeOffReasonLabel(equipment.writeOffReason)}`
+                      : ''}
+                  </p>
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <FormField label="Fecha de baja">
+                      <Input
+                        type="date"
+                        value={equipment.writeOffDate || ''}
+                        disabled={!canEdit}
+                        onChange={(e) => patch({ writeOffDate: e.target.value })}
+                      />
+                    </FormField>
+                    <FormField label="Motivo">
+                      <Select
+                        value={equipment.writeOffReason || 'end_of_life'}
+                        disabled={!canEdit}
+                        onValueChange={(v) => patch({ writeOffReason: v })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {WRITE_OFF_REASON_OPTIONS.map((r) => (
+                            <SelectItem key={r.id} value={r.id}>
+                              {r.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FormField>
+                    <FormField label="Registrado por">
+                      <Input
+                        value={equipment.writeOffByName || ''}
+                        disabled={!canEdit}
+                        onChange={(e) => patch({ writeOffByName: e.target.value })}
+                      />
+                    </FormField>
+                    <div className="sm:col-span-2">
+                      <FormField label="Notas de baja">
+                        <Textarea
+                          rows={2}
+                          className="resize-none"
+                          value={equipment.writeOffNotes || ''}
+                          disabled={!canEdit}
+                          onChange={(e) => patch({ writeOffNotes: e.target.value })}
+                        />
+                      </FormField>
+                    </div>
+                  </div>
+                  {canEdit && (
+                    <Button type="button" variant="outline" size="sm" onClick={reverseWriteOff}>
+                      Revertir baja (reactivar)
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border px-4 py-3">
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-medium">¿Dar de baja este equipo?</p>
+                    <p className="text-xs text-muted-foreground">
+                      Pasa a estado inactivo, valor en libros a S/ 0 y deja constancia de motivo y fecha.
+                      No elimina el historial (use Eliminar solo si debe borrarse del sistema).
+                    </p>
+                  </div>
+                  {canEdit && (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      onClick={registerWriteOff}
+                      disabled={isNew}
+                    >
+                      <CircleMinus className="h-4 w-4 mr-1" />
+                      Dar de baja
+                    </Button>
+                  )}
+                </div>
+              )}
+              {!isWrittenOff && equipment.status === 'inactive' && (
+                <p className="text-xs text-muted-foreground">
+                  El estado está en «Inactivo» sin ficha de baja. Use «Dar de baja» para registrar motivo y fecha.
+                </p>
+              )}
             </FormSection>
 
             <FormSection
               icon={Wrench}
-              title="5. Mantenimiento y notas"
+              title="6. Mantenimiento y notas"
               description="Programación y proveedor de servicio"
             >
               <div className="grid sm:grid-cols-2 gap-4">
@@ -597,6 +1110,7 @@ export function EquipmentFormDialog({
               visible={equipment.code.trim().length > 0}
               variant="compact"
               isUnsaved={isNew}
+              onPrinted={onLabelPrinted}
             />
           </aside>
         </div>

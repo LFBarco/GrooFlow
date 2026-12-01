@@ -120,6 +120,14 @@ export function normalizeBukToken(raw: string): string {
   return t;
 }
 
+/** Token vacío o enmascarado por el API (`********`) — no debe persistirse. */
+export function isBukAsistenciaTokenRedacted(raw: string): boolean {
+  const t = normalizeBukToken(raw);
+  if (!t) return true;
+  if (t === '********') return true;
+  return /^\*+$/.test(t);
+}
+
 export function buildBukAsistenciaUrl(
   baseUrl: string,
   page = 1,
@@ -177,18 +185,24 @@ export function mergeEmpresaWithRegistroDispositivo(
 ): BukAsistenciaRecord[] {
   const byKey = new Map<string, BukAsistenciaRecord>();
   const keyOf = (r: BukAsistenciaRecord) => {
-    const rut = String(r.rut_trabajador ?? '').replace(/\D+/g, '').replace(/^0+/, '') || '';
-    const dia =
-      r.dia_entrada?.includes('/')
-        ? r.dia_entrada
-        : (() => {
-            const s = String(r.dia_entrada ?? '').trim();
-            const dmy = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/.exec(s);
-            if (dmy) return `${dmy[1]!.padStart(2, '0')}/${dmy[2]!.padStart(2, '0')}/${dmy[3]}`;
-            const ymd = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/.exec(s);
-            if (ymd) return `${ymd[3]!.padStart(2, '0')}/${ymd[2]!.padStart(2, '0')}/${ymd[1]}`;
-            return s;
-          })();
+    // Alineado con asistenciaRutMatchKey + día dd/MM/yyyy (y con PHP merge).
+    const rutRaw = String(r.rut_trabajador ?? '')
+      .replace(/[.\-\s]/g, '')
+      .toUpperCase();
+    let rutBody = rutRaw;
+    if (/^\d{7,8}K$/.test(rutRaw)) rutBody = rutRaw.slice(0, -1);
+    else if (/^\d{8}[0-9]$/.test(rutRaw) && rutRaw.length === 9) rutBody = rutRaw.slice(0, -1);
+    else if (!/^\d+$/.test(rutRaw)) rutBody = rutRaw;
+    const stripped = rutBody.replace(/^0+/, '');
+    const rut = stripped.length >= 6 ? stripped : rutBody;
+    const s = String(r.dia_entrada ?? '').trim();
+    const dmy = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/.exec(s);
+    const ymd = /^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/.exec(s);
+    const dia = dmy
+      ? `${dmy[1]!.padStart(2, '0')}/${dmy[2]!.padStart(2, '0')}/${dmy[3]}`
+      : ymd
+        ? `${ymd[3]!.padStart(2, '0')}/${ymd[2]!.padStart(2, '0')}/${ymd[1]}`
+        : s;
     return `${rut}|${dia}`;
   };
 
@@ -458,6 +472,10 @@ async function fetchAllViaProxy(input: {
   return { records, fetchedPages, reportedTotalPages, truncated };
 }
 
+/**
+ * Fallback del cliente: pide al proxy el mismo pipeline enriquecido (empresa + huellero).
+ * Evita devolver jornadas sin `dispositivo` (rompe sede operativa).
+ */
 async function fetchAllViaProxyPages(input: {
   baseUrl: string;
   apiToken: string;
@@ -475,45 +493,28 @@ async function fetchAllViaProxyPages(input: {
   const win = incrementalAsistenciaDateRange(new Date(), 7);
   const desde = input.desde ?? win.desde;
   const hasta = input.hasta ?? win.hasta;
+  input.onProgress?.(0, 1);
 
-  async function fetchPage(page: number): Promise<{
-    data: BukAsistenciaRecord[];
-    totalPages: number;
-  }> {
-    const res = await postBukProxy('fetch', {
-      baseUrl,
-      apiToken: input.apiToken,
-      page,
-      pageSize: BUK_PAGE_SIZE,
-      desde,
-      hasta,
-    });
-    const json = await readJsonSafe(res);
-    if (!res.ok) throw new Error(proxyErrorMessage(res, json));
-    const records = extractBukRecordsFromProxyJson(json);
-    return {
-      data: records,
-      totalPages: extractBukTotalPages(json, page),
-    };
-  }
-
-  const first = await fetchPage(1);
-  const all: BukAsistenciaRecord[] = [...first.data];
-  const reportedTotalPages = first.totalPages;
-  const totalPages = Math.min(first.totalPages, input.maxPages);
-  input.onProgress?.(1, totalPages);
-
-  for (let page = 2; page <= totalPages; page++) {
-    const next = await fetchPage(page);
-    all.push(...next.data);
-    input.onProgress?.(page, totalPages);
-  }
+  const res = await postBukProxy('fetch', {
+    baseUrl,
+    apiToken: input.apiToken,
+    page: 1,
+    pageSize: BUK_PAGE_SIZE,
+    maxPages: input.maxPages,
+    desde,
+    hasta,
+    withDispositivos: true,
+  });
+  const json = await readJsonSafe(res);
+  if (!res.ok || json.ok === false) throw new Error(proxyErrorMessage(res, json));
+  const records = extractBukRecordsFromProxyJson(json);
+  input.onProgress?.(1, 1);
 
   return {
-    records: all,
-    fetchedPages: totalPages,
-    reportedTotalPages,
-    truncated: reportedTotalPages > input.maxPages,
+    records,
+    fetchedPages: 1,
+    reportedTotalPages: 1,
+    truncated: false,
   };
 }
 

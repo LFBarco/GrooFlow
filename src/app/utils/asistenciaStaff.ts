@@ -26,6 +26,7 @@ import {
   formatBukSalidaDisplay,
   formatDayKey,
   hasBukEntradaMarcada,
+  hasBukSalidaMarcada,
   hasBukSalidaMarcadaOnDate,
   isRecordOnDate,
   matchesBukRecintoConfig,
@@ -244,8 +245,8 @@ function resolveLiveStatus(
   const entradaFormat =
     formatBukEntradaDisplay(record.entrada_format, record.entrada) ?? staff.expectedTime;
 
-  // Si ya marcó salida: sigue contando como asistencia del día (presente), no ausente.
-  if (hasBukSalidaMarcadaOnDate(record, date)) {
+  // Salida puede caer al día siguiente (turno noche): usar hasBukSalidaMarcada, no solo same-day.
+  if (hasBukSalidaMarcada(record) || hasBukSalidaMarcadaOnDate(record, date)) {
     const salidaDisplay =
       formatBukSalidaDisplay(record.salida_format, record.salida) ??
       record.salida_format?.trim();

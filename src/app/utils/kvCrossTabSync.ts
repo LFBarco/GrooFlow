@@ -86,6 +86,7 @@ export function kvKeyDisplayLabel(key: string): string {
     'data:providers': 'Proveedores',
     'data:pettyCash': 'Caja chica',
     'data:pettyCashMeta': 'Caja chica (cierres y dotaciones)',
+    'data:pettyCashPrintCounters': 'Caja chica (correlativos de recibo)',
     'data:fleet': 'Flota clínica',
     'data:inventory': 'Inventario equipos',
     'data:chartOfAccounts': 'Plan de cuentas',

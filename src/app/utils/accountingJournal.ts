@@ -8,14 +8,10 @@ import type {
 import { normalizeAccountCode } from './chartOfAccountsHelpers';
 import { receiptTypeUsesIgv } from './pettyCashReceiptType';
 import { formatNumberEs } from './numberFormat';
-
-function pettyConfigKey(value: string | undefined) {
-  return (value || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
+import {
+  normalizeProviderPettyExpenseLines,
+  resolvePettyExpenseAccountByMotivo,
+} from './providerPettyExpense';
 
 export interface JournalLine {
   accountCode: string;
@@ -158,25 +154,13 @@ export function buildPettyCashExpenseJournal(
   const provider = findProviderByDocNumber(providers, tx.docNumber);
   const fromTx = (tx.accountingAccount || '').trim();
   const fromProvider = (provider?.accountingAccount || '').trim();
-  const cat = pettyConfigKey(tx.category);
-  const area = pettyConfigKey(tx.area);
-  const fromPettyLine =
-    provider?.pettyExpenseLines?.find(
-      (l) =>
-        pettyConfigKey(l.commercialCategory) === cat &&
-        pettyConfigKey(l.commercialArea) === area &&
-        (l.defaultAccountingAccount || '').trim()
-    )?.defaultAccountingAccount ??
-    provider?.pettyExpenseLines?.find(
-      (l) =>
-        pettyConfigKey(l.commercialCategory) === cat &&
-        !pettyConfigKey(l.commercialArea) &&
-        (l.defaultAccountingAccount || '').trim()
-    )?.defaultAccountingAccount;
-  let fromPetty = (fromPettyLine || '').trim();
+  // Motivo → cuenta (el área del movimiento es solo analítica / solicitante).
+  let fromPetty = (
+    resolvePettyExpenseAccountByMotivo(provider?.pettyExpenseLines, tx.category) || ''
+  ).trim();
   /** Un solo motivo con cuenta en el proveedor: útil para histórico sin `accountingAccount` en el movimiento. */
   if (!fromPetty && provider?.pettyExpenseLines?.length) {
-    const linesWithAcc = provider.pettyExpenseLines.filter(
+    const linesWithAcc = normalizeProviderPettyExpenseLines(provider.pettyExpenseLines).filter(
       (l) => (l.defaultAccountingAccount || '').trim().length > 0
     );
     if (linesWithAcc.length === 1) {

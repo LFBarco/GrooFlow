@@ -93,8 +93,25 @@ function fechaSolicitud(raw?: string | null) {
   return `${date}/${month}/${year}`;
 }
 
-const NAME_COL = 260;
-const VISIBLE_CUOTAS = 4;
+function mesAnioSolicitud(raw?: string | null): { mes: string; anio: string } {
+  const day = (raw || '').slice(0, 10);
+  const [year, month] = day.split('-');
+  const idx = Number(month) - 1;
+  if (!year || !month || idx < 0 || idx > 11) return { mes: '', anio: '' };
+  const nombre = MESES[idx] ?? month;
+  return { mes: `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)}`, anio: year };
+}
+
+const NAME_COL_MIN = 320;
+const NAME_COL_MAX = 380;
+const MONTH_COL_MIN = 84;
+const VISIBLE_CUOTAS = 6;
+
+function autorizacionLabel(v: boolean | null | undefined) {
+  if (v === true) return 'Sí';
+  if (v === false) return 'No';
+  return 'Sin indicar';
+}
 
 function exportNominaExcel(items: NominaCaso[], asistencia?: AsistenciaSettings | null) {
   const headers = [
@@ -102,6 +119,10 @@ function exportNominaExcel(items: NominaCaso[], asistencia?: AsistenciaSettings 
     'DNI',
     'Sede',
     'Fecha de solicitud',
+    'Mes',
+    'Año',
+    'Motivo',
+    'Planilla de descuento firmada',
     'Importe descuento',
     'Cuotas totales',
     'Cuotas pendientes',
@@ -111,11 +132,16 @@ function exportNominaExcel(items: NominaCaso[], asistencia?: AsistenciaSettings 
   for (const caso of items) {
     if (caso.estado === 'anulado') continue;
     for (const linea of caso.lineas) {
+      const { mes, anio } = mesAnioSolicitud(caso.createdAt);
       body.push([
         linea.nombre,
         linea.documento || '',
         sedeDisplay(linea.sede || caso.sede, asistencia),
         fechaSolicitud(caso.createdAt),
+        mes,
+        anio,
+        caso.concepto || '',
+        autorizacionLabel(caso.autorizacionFirmada),
         Math.round(linea.montoTotal * 100) / 100,
         linea.nCuotas,
         cuotasPendientes(linea),
@@ -124,7 +150,7 @@ function exportNominaExcel(items: NominaCaso[], asistencia?: AsistenciaSettings 
     }
   }
   const sheet = XLSX.utils.aoa_to_sheet([headers, ...body]);
-  sheet['!cols'] = [28, 14, 22, 18, 18, 16, 18, 18].map((wch) => ({ wch }));
+  sheet['!cols'] = [28, 14, 22, 18, 12, 10, 28, 28, 18, 16, 18, 18].map((wch) => ({ wch }));
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, sheet, 'Descuentos');
   const stamp = new Date().toISOString().slice(0, 10);
@@ -354,9 +380,16 @@ export function NominaDescuentosModule({ asistencia }: { asistencia?: Asistencia
     return [...set].sort();
   }, [rows, hoy]);
 
-  const monthWidth = scrollPort > NAME_COL + 80 ? Math.max(96, (scrollPort - NAME_COL) / VISIBLE_CUOTAS) : 110;
+  const nameCol =
+    scrollPort > 0
+      ? Math.min(NAME_COL_MAX, Math.max(NAME_COL_MIN, Math.round(scrollPort * 0.34)))
+      : NAME_COL_MIN;
+  const monthWidth =
+    scrollPort > nameCol + MONTH_COL_MIN * VISIBLE_CUOTAS
+      ? Math.max(MONTH_COL_MIN, Math.floor((scrollPort - nameCol) / VISIBLE_CUOTAS))
+      : MONTH_COL_MIN;
+  const scheduleWidth = nameCol + months.length * monthWidth;
   const wideSchedule = months.length > VISIBLE_CUOTAS;
-  const scheduleWidth = wideSchedule ? NAME_COL + months.length * monthWidth : undefined;
 
   const syncTopScrollWidth = useCallback(() => {
     const table = tableScrollRef.current;
@@ -587,29 +620,28 @@ export function NominaDescuentosModule({ asistencia }: { asistencia?: Asistencia
               ['todos', 'Todo el cronograma'],
             ] as const
           ).map(([id, label]) => (
-            <span key={id} className="contents">
-              <Button
-                size="sm"
-                variant={filtro === id ? 'default' : 'outline'}
-                onClick={() => setFiltro(id)}
-              >
-                {label}
-              </Button>
-              {id === 'mes' ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  title="Descargar el detalle completo en Excel"
-                  onClick={() => {
-                    const count = exportNominaExcel(items, asistencia);
-                    if (!count) toast.error('No hay descuentos para exportar');
-                  }}
-                >
-                  <Download className="h-3.5 w-3.5" /> Excel
-                </Button>
-              ) : null}
-            </span>
+            <Button
+              key={id}
+              size="sm"
+              variant={filtro === id ? 'default' : 'outline'}
+              onClick={() => setFiltro(id)}
+            >
+              {label}
+            </Button>
           ))}
+          <Button
+            size="sm"
+            variant="outline"
+            className="border-emerald-500/40 text-emerald-800 dark:text-emerald-200"
+            title="Descargar el detalle completo en Excel"
+            onClick={() => {
+              const count = exportNominaExcel(items, asistencia);
+              if (!count) toast.error('No hay descuentos para exportar');
+              else toast.success(`Excel descargado (${count} filas)`);
+            }}
+          >
+            <Download className="mr-1 h-3.5 w-3.5" /> Excel
+          </Button>
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
@@ -661,16 +693,14 @@ export function NominaDescuentosModule({ asistencia }: { asistencia?: Asistencia
             onScroll={onTableScroll}
             className={`mt-3 overflow-x-auto ${wideSchedule ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : ''}`}
           >
-            <div style={{ width: scheduleWidth }}>
+            <div style={{ width: Math.max(scheduleWidth, scrollPort || scheduleWidth), minWidth: '100%' }}>
               <div
                 className="grid"
                 style={{
-                  gridTemplateColumns: wideSchedule
-                    ? `${NAME_COL}px repeat(${months.length}, ${monthWidth}px)`
-                    : `${NAME_COL}px repeat(${months.length}, minmax(92px, 1fr))`,
+                  gridTemplateColumns: `${nameCol}px repeat(${months.length}, ${monthWidth}px)`,
                 }}
               >
-                <div className="sticky left-0 z-10 bg-card px-2 pb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <div className="sticky left-0 z-10 bg-card px-3 pb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Colaborador
                 </div>
                 {months.map((mes) => (
@@ -683,15 +713,15 @@ export function NominaDescuentosModule({ asistencia }: { asistencia?: Asistencia
                   const canCorrect = Boolean(caps?.canEdit || caps?.canDelete);
                   return (
                   <div key={linea.id} className="contents">
-                    <div className="sticky left-0 z-10 border-t bg-card px-2 py-3">
+                    <div className="sticky left-0 z-10 border-t bg-card px-3 py-3">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1 pr-1">
                           {(caso.observaciones || '').trim() ? (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <p
                                   tabIndex={0}
-                                  className="cursor-help truncate text-sm font-semibold underline decoration-dotted underline-offset-4"
+                                  className="cursor-help text-sm font-semibold leading-snug underline decoration-dotted underline-offset-4"
                                 >
                                   {linea.nombre}
                                 </p>
@@ -704,7 +734,7 @@ export function NominaDescuentosModule({ asistencia }: { asistencia?: Asistencia
                               </TooltipContent>
                             </Tooltip>
                           ) : (
-                            <p className="truncate text-sm font-semibold">{linea.nombre}</p>
+                            <p className="text-sm font-semibold leading-snug">{linea.nombre}</p>
                           )}
                           <p className="truncate text-[11px] text-muted-foreground">
                             {[sedeDisplay(linea.sede || caso.sede, asistencia), caso.concepto, caso.codigo].filter((part) => part && part !== 'Sin sede').join(' · ')}
@@ -819,14 +849,14 @@ export function NominaDescuentosModule({ asistencia }: { asistencia?: Asistencia
                     {months.map((mes) => {
                       const cuota = linea.cuotas.find((c) => c.periodo === mes && c.estado !== 'absorbida');
                       return (
-                        <div key={`${linea.id}-${mes}`} className="border-t px-1 py-3">
+                        <div key={`${linea.id}-${mes}`} className="border-t px-1 py-2">
                           {cuota ? (
-                            <div className="flex flex-col items-center gap-1">
+                            <div className="flex flex-col items-center gap-0.5">
                               <button
                                 type="button"
                                 disabled={!caps?.canOperate || busy || cuota.estado === 'liquidada' || !['aprobado', 'en_planilla', 'cerrado'].includes(caso.estado)}
                                 title={cuota.marcadaPor ? `Marcó ${cuota.marcadaPor}` : 'Marcar cuota descontada'}
-                                className={`flex h-12 w-full flex-col items-center justify-center rounded-lg text-xs font-medium transition hover:bg-accent/40 disabled:cursor-default ${cuotaClass(cuota, hoy)}`}
+                                className={`flex h-11 w-full flex-col items-center justify-center rounded-md px-0.5 text-[11px] font-medium leading-tight transition hover:bg-accent/40 disabled:cursor-default ${cuotaClass(cuota, hoy)}`}
                                 onClick={() =>
                                   void run(async () => {
                                     const res = await marcarNominaCuota(cuota.id, cuota.estado !== 'descontada');
@@ -845,7 +875,7 @@ export function NominaDescuentosModule({ asistencia }: { asistencia?: Asistencia
                               ) : null}
                             </div>
                           ) : (
-                            <div className="h-12 rounded-lg bg-muted/40" />
+                            <div className="h-11 w-full rounded-md bg-muted/40" />
                           )}
                         </div>
                       );

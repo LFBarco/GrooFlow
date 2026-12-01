@@ -88,6 +88,8 @@ export interface InitialDataKeys {
   'data:pettyCash'?:            unknown;
   /** Cierres, pre-cierres y dotaciones de caja chica (separado de settings:system). */
   'data:pettyCashMeta'?:        unknown;
+  /** Correlativos globales de recibo/planilla de caja chica (todas las sedes/usuarios). */
+  'data:pettyCashPrintCounters'?: unknown;
   /** Personal, sedes y Buk Asistencia (separado de settings:system). */
   'settings:asistencia'?:        unknown;
   'data:users'?:                unknown;
@@ -158,6 +160,7 @@ const KV_GET_WITH_STATUS_KEYS = new Set([
   'data:providers',
   'data:pettyCash',
   'data:pettyCashMeta',
+  'data:pettyCashPrintCounters',
   'settings:config',
   'settings:theme',
   'data:fleet',
@@ -193,6 +196,7 @@ const ALL_KEYS: Array<keyof InitialDataKeys> = [
   'data:requests',
   'data:pettyCash',
   'data:pettyCashMeta',
+  'data:pettyCashPrintCounters',
   'data:users',
   'data:roles',
   'data:feeReceipts',

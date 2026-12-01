@@ -7,7 +7,6 @@
  * Productos y Compras ya están en uso operativo → no se excluyen.
  */
 export const GO_LIVE_EXCLUDED_MODULES = [
-  'Tesorería',
   'Honorarios',
 ] as const;
 

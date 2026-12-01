@@ -1,5 +1,5 @@
 /* GrooFlow PWA — caché mínima del shell (no cachea API ni datos). */
-const CACHE = 'grooflow-shell-v4';
+const CACHE = 'grooflow-shell-v5';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

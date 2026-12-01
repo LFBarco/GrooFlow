@@ -1,4 +1,5 @@
 import type { InventoryEquipment } from '../types/inventory';
+import { getRouterBasename } from '../routes';
 
 /** Abreviatura de sede para códigos (Miraflores → MIR, San Juan de Lurigancho → SJL). */
 const SEDE_SKIP_WORDS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y', 'e']);
@@ -70,12 +71,66 @@ export function generateEquipmentCode(input: GenerateEquipmentCodeInput): string
   return code;
 }
 
+/** Fecha de impresión embebida en el QR (yyyy-MM-dd). */
+export function formatInventoryLabelPrintDate(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export type InventoryPublicUrlOptions = {
+  /** Incluir ?printed=yyyy-MM-dd (más denso). En 50×25 conviene omitirlo. */
+  includePrinted?: boolean;
+  printedAt?: Date | string;
+};
+
 /**
- * Contenido del QR: solo el código. Un QR corto se lee bien en etiquetas de 20 mm
- * y los lectores USB lo teclean sin caracteres que dependan del idioma del teclado.
+ * URL pública de ficha del equipo (escaneo del QR abre esta página).
  */
-export function buildInventoryQrPayload(eq: Pick<InventoryEquipment, 'code'>): string {
-  return eq.code.trim().toUpperCase();
+export function buildInventoryPublicUrl(
+  code: string,
+  printedAtOrOpts: Date | string | InventoryPublicUrlOptions = new Date()
+): string {
+  const normalized = code.trim().toUpperCase();
+  if (!normalized) return '';
+
+  const opts: InventoryPublicUrlOptions =
+    printedAtOrOpts instanceof Date || typeof printedAtOrOpts === 'string'
+      ? { includePrinted: true, printedAt: printedAtOrOpts }
+      : printedAtOrOpts;
+
+  const includePrinted = opts.includePrinted !== false;
+  const printedRaw = opts.printedAt ?? new Date();
+  const printed =
+    typeof printedRaw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(printedRaw)
+      ? printedRaw.slice(0, 10)
+      : formatInventoryLabelPrintDate(
+          printedRaw instanceof Date ? printedRaw : new Date()
+        );
+
+  const basename = getRouterBasename().replace(/\/$/, '') || '';
+  const path = includePrinted
+    ? `${basename}/e/${encodeURIComponent(normalized)}?printed=${printed}`
+    : `${basename}/e/${encodeURIComponent(normalized)}`;
+  if (typeof window === 'undefined') return path;
+  try {
+    return new URL(path, window.location.href).toString();
+  } catch {
+    const origin = window.location?.origin || '';
+    return origin ? `${origin}${path}` : path;
+  }
+}
+
+/**
+ * Contenido del QR: URL pública del equipo.
+ * Etiquetas antiguas (solo código) siguen siendo válidas al escanear en inventario.
+ */
+export function buildInventoryQrPayload(
+  eq: Pick<InventoryEquipment, 'code'>,
+  printedAtOrOpts: Date | string | InventoryPublicUrlOptions = new Date()
+): string {
+  return buildInventoryPublicUrl(eq.code, printedAtOrOpts);
 }
 
 export function describeCodePattern(prefix: string): string {
@@ -85,15 +140,42 @@ export function describeCodePattern(prefix: string): string {
 export type InventoryQrScanPayload = {
   id?: string;
   code?: string;
+  printedAt?: string;
 };
 
+/** Extrae código de inventario desde path `/e/CODIGO` o URL completa. */
+export function extractInventoryCodeFromUrl(raw: string): InventoryQrScanPayload | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const hasScheme = /^https?:\/\//i.test(trimmed);
+    const url = hasScheme
+      ? new URL(trimmed)
+      : new URL(trimmed, typeof window !== 'undefined' ? window.location.origin : 'https://local');
+    const path = url.pathname.replace(/\/+$/, '');
+    const match = path.match(/\/e\/([^/]+)$/i);
+    if (!match) return null;
+    const code = decodeURIComponent(match[1]).replace(/'/g, '-').toUpperCase();
+    const printed = (url.searchParams.get('printed') || '').trim();
+    return {
+      code,
+      printedAt: /^\d{4}-\d{2}-\d{2}/.test(printed) ? printed.slice(0, 10) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Interpreta texto del QR/código de barras (código plano o JSON de etiquetas antiguas).
+ * Interpreta texto del QR/código de barras (URL pública, código plano o JSON antiguo).
  * Un lector USB configurado en inglés sobre Windows en español teclea `'` en lugar de `-`.
  */
 export function parseInventoryQrScan(raw: string): InventoryQrScanPayload | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
+
+  const fromUrl = extractInventoryCodeFromUrl(trimmed);
+  if (fromUrl?.code) return fromUrl;
 
   if (trimmed.startsWith('{')) {
     try {

@@ -8,6 +8,8 @@ import type { SystemSettings } from '../../types';
 import type { BukAsistenciaIntegrationSettings } from '../../types/asistencia';
 import {
   DEFAULT_BUK_ASISTENCIA_BASE_URL,
+  isBukAsistenciaTokenRedacted,
+  normalizeBukToken,
   sanitizeBukBaseUrl,
   validateBukAsistenciaConnection,
 } from '../../utils/bukAsistenciaApi';
@@ -72,10 +74,26 @@ export function BukAsistenciaIntegrationSection({
     partial: Partial<BukAsistenciaIntegrationSettings>,
     options?: { persist?: boolean; message?: string }
   ) => {
-    const applyAsistencia = (prev: import('../../types/asistencia').AsistenciaSettings) =>
-      patchAsistenciaSettings(prev, {
-        buk: { ...mergeAsistenciaSettings(prev).buk, ...partial },
-      });
+    const cleaned: Partial<BukAsistenciaIntegrationSettings> = { ...partial };
+    if ('apiToken' in cleaned) {
+      const nextToken = normalizeBukToken(cleaned.apiToken ?? '');
+      if (isBukAsistenciaTokenRedacted(nextToken)) {
+        delete cleaned.apiToken;
+      } else {
+        cleaned.apiToken = nextToken;
+      }
+    }
+
+    const applyAsistencia = (prev: import('../../types/asistencia').AsistenciaSettings) => {
+      const prevBuk = mergeAsistenciaSettings(prev).buk;
+      const nextBuk = { ...prevBuk, ...cleaned };
+      // No reenviar placeholder redactado: el backend conserva el token real.
+      if (isBukAsistenciaTokenRedacted(nextBuk.apiToken ?? '')) {
+        const { apiToken: _omit, ...rest } = nextBuk;
+        return patchAsistenciaSettings(prev, { buk: rest });
+      }
+      return patchAsistenciaSettings(prev, { buk: nextBuk });
+    };
 
     if (options?.persist && onPersistAsistenciaSettings) {
       void onPersistAsistenciaSettings(applyAsistencia, options.message);
@@ -95,12 +113,12 @@ export function BukAsistenciaIntegrationSection({
   };
 
   const handleTest = async () => {
-    const apiToken = (tokenRef.current?.value ?? buk.apiToken ?? '').trim();
+    const apiToken = normalizeBukToken(tokenRef.current?.value ?? buk.apiToken ?? '');
     const apiBaseUrl = sanitizeBukBaseUrl(
       (baseUrlRef.current?.value ?? buk.apiBaseUrl ?? DEFAULT_BUK_ASISTENCIA_BASE_URL).trim()
     );
 
-    if (!apiToken) {
+    if (!apiToken || isBukAsistenciaTokenRedacted(apiToken)) {
       const msg = 'Indica el token de la API antes de probar.';
       setLiveTest({ ok: false, message: msg, at: new Date().toISOString() });
       toast.error(msg);
@@ -220,9 +238,12 @@ export function BukAsistenciaIntegrationSection({
               type={showToken ? 'text' : 'password'}
               defaultValue={buk.apiToken ?? ''}
               disabled={readOnly}
-              onBlur={(e) =>
-                patchBuk({ apiToken: e.target.value.trim() }, { persist: true })
-              }
+              onBlur={(e) => {
+                const next = normalizeBukToken(e.target.value);
+                if (isBukAsistenciaTokenRedacted(next)) return;
+                if (next === normalizeBukToken(buk.apiToken ?? '')) return;
+                patchBuk({ apiToken: next }, { persist: true });
+              }}
               autoComplete="off"
               placeholder="Pega el token de Buk Asistencia"
             />

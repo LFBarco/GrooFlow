@@ -59,27 +59,36 @@ export function openExtornoPlanillaPrint(opts: {
     rows.push([field.label, value.trim().startsWith('{') ? formatNominaResumen(value) : value]);
   }
 
+  const safeImgDataUrl = (raw?: string): string => {
+    if (!raw) return '';
+    const trimmed = raw.trim();
+    return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)
+      ? esc(trimmed)
+      : '';
+  };
+
   const sello = item.firmaElectronica;
   const selloHtml = sello
     ? `<div class="firma"><p><strong>Firmado electrónicamente por:</strong></p><table><tr><th>Nombre</th><td>${esc(sello.nombre)}</td></tr><tr><th>Número de Documento</th><td>${esc(sello.documento)}</td></tr><tr><th>Email</th><td>${esc(sello.email)}</td></tr><tr><th>Fecha</th><td>${esc(sello.fecha)}</td></tr><tr><th>IP</th><td>${esc(sello.ip)}</td></tr><tr><th>Token</th><td>${esc(sello.token)}</td></tr></table></div>`
     : '';
-  const firmaHtml = item.firmaAuditorDataUrl
-    ? `<div class="firma"><p>Firma registrada</p><img src="${item.firmaAuditorDataUrl}" alt="Firma" /><p class="meta">${esc(item.firmaAuditorByNombre)}${item.firmaAuditorCargo ? ' · ' + esc(item.firmaAuditorCargo) : ''} · ${esc(item.firmaAuditorAt)}</p></div>`
+  const firmaSrc = safeImgDataUrl(item.firmaAuditorDataUrl);
+  const firmaHtml = firmaSrc
+    ? `<div class="firma"><p>Firma registrada</p><img src="${firmaSrc}" alt="Firma" /><p class="meta">${esc(item.firmaAuditorByNombre)}${item.firmaAuditorCargo ? ' · ' + esc(item.firmaAuditorCargo) : ''} · ${esc(item.firmaAuditorAt)}</p></div>`
     : selloHtml;
 
-  const boletaHtml =
-    boleta && boleta.mime.startsWith('image/')
-      ? `<div class="anexo"><h3>Boleta firmada</h3><img src="${boleta.dataUrl}" alt="Boleta" /></div>`
-      : boleta
-        ? `<div class="anexo"><h3>Boleta firmada</h3><p>Archivo PDF: ${esc(boleta.nombre)} (adjunto en el sistema)</p></div>`
-        : '';
+  const boletaSrc = boleta && boleta.mime.startsWith('image/') ? safeImgDataUrl(boleta.dataUrl) : '';
+  const boletaHtml = boletaSrc
+    ? `<div class="anexo"><h3>Boleta firmada</h3><img src="${boletaSrc}" alt="Boleta" /></div>`
+    : boleta
+      ? `<div class="anexo"><h3>Boleta firmada</h3><p>Archivo PDF: ${esc(boleta.nombre)} (adjunto en el sistema)</p></div>`
+      : '';
 
-  const compHtml =
-    comprobante && comprobante.mime.startsWith('image/')
-      ? `<div class="anexo"><h3>Comprobante de pago</h3><img src="${comprobante.dataUrl}" alt="Comprobante" /></div>`
-      : comprobante
-        ? `<div class="anexo"><h3>Comprobante de pago</h3><p>Archivo: ${esc(comprobante.nombre)}</p></div>`
-        : '';
+  const compSrc = comprobante && comprobante.mime.startsWith('image/') ? safeImgDataUrl(comprobante.dataUrl) : '';
+  const compHtml = compSrc
+    ? `<div class="anexo"><h3>Comprobante de pago</h3><img src="${compSrc}" alt="Comprobante" /></div>`
+    : comprobante
+      ? `<div class="anexo"><h3>Comprobante de pago</h3><p>Archivo: ${esc(comprobante.nombre)}</p></div>`
+      : '';
 
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"/><title>${esc(template.title)} ${esc(item.codigo)}</title>
 <style>

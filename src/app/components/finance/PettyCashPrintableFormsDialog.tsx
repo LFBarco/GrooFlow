@@ -144,8 +144,28 @@ export function PettyCashPrintableFormsDialog({
         setMvFecha(format(new Date(), 'yyyy-MM-dd'));
         setMvDocumentNumber('');
         setMvRows(Array.from({ length: MOBILITY_ROWS_DEFAULT }, () => ({ detalle: '', monto: '' })));
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- al abrir: tomar correlativos vigentes del servidor
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- al abrir: tomar correlativos vigentes
     }, [open]);
+
+    // Si otro usuario avanzó el correlativo, subir el número mostrado sin borrar el formulario.
+    useEffect(() => {
+        if (!open) return;
+        const c = mergePettyCashPrintCounters(settings.printCounters);
+        setRsSerie((prev) => prev.trim() || c.simpleReceiptSerie);
+        setRsNum((prev) => {
+            const local = parseInt(String(prev).replace(/\D/g, ''), 10);
+            const remote = c.simpleReceiptNext;
+            if (!Number.isFinite(local) || remote > local) return padCorr(remote);
+            return prev;
+        });
+        setMvSerie((prev) => prev.trim() || c.mobilitySerie);
+        setMvNum((prev) => {
+            const local = parseInt(String(prev).replace(/\D/g, ''), 10);
+            const remote = c.mobilityNext;
+            if (!Number.isFinite(local) || remote > local) return padCorr(remote);
+            return prev;
+        });
+    }, [open, settings.printCounters]);
 
     const parseLooseAmount = (raw: string): number => {
         const t = raw.replace(/[^\d.,-]/g, '').replace(',', '.');

@@ -28,8 +28,10 @@ import { getProviderDocumentLabel, mergeProviderUsageContexts } from '../../util
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { toast } from 'sonner';
 import { getProviderAreas, getProviderCategories } from '../../utils/providerCatalog';
+import { normalizeProviderPettyExpenseLines } from '../../utils/providerPettyExpense';
 import {
   CHART_OPERATIVE_LEVEL,
+  PROVIDER_ACCOUNT_CLASS_PREFIXES,
   chartSelectOptionsWithOrphanExpenseClasses,
   findChartEntryByCode,
   normalizeAccountCode,
@@ -217,20 +219,24 @@ function parsePettyLinesFromImport(
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
         let commercialCategory: string;
-        let commercialArea: string | undefined;
         let defaultAccountingAccount: string | undefined;
         if (seg.includes(':')) {
             const idx = seg.indexOf(':');
+            // Formato Motivo:cuenta (legacy Motivo@Área:cuenta → solo Motivo).
             const left = seg.slice(0, idx).trim();
             defaultAccountingAccount = seg.slice(idx + 1).trim() || undefined;
-            const [cat, ar] = left.split('@').map((p) => p.trim());
-            commercialCategory = cat || left;
-            commercialArea = ar || undefined;
+            commercialCategory = (left.split('@')[0] || left).trim();
         } else if (seg.includes('|')) {
+            // Legacy Motivo|Área|cuenta o Motivo|cuenta.
             const parts = seg.split('|').map((p) => p.trim());
             commercialCategory = parts[0] || '';
-            commercialArea = parts[1] || undefined;
-            defaultAccountingAccount = parts[2] || undefined;
+            if (parts.length >= 3) {
+                defaultAccountingAccount = parts[2] || undefined;
+            } else if (parts.length === 2) {
+                // Si el 2.º parece cuenta, es Motivo|cuenta; si no, Motivo|Área (área se ignora).
+                const maybeAcc = parts[1] || '';
+                defaultAccountingAccount = /\d{4,}/.test(maybeAcc) ? maybeAcc : undefined;
+            }
         } else {
             commercialCategory = seg;
         }
@@ -241,11 +247,10 @@ function parsePettyLinesFromImport(
         lines.push({
             id: `pel-imp-${rowSeed}-${i}`,
             commercialCategory,
-            commercialArea,
             defaultAccountingAccount: acctResolved,
         });
     }
-    return lines;
+    return normalizeProviderPettyExpenseLines(lines);
 }
 
 // Fallback por si no llega config externa de egresos
@@ -523,8 +528,8 @@ export function ProviderManager({
             ['1. Obligatorios en cada fila'],
             ['   • Razón social (o alias Nombre / Proveedor / Supplier / Business Name).'],
             ['   • Número de documento: solo dígitos; RUC=11, DNI=8, CE=9. Formato TEXTO en Excel evita pérdida de ceros.'],
-            ['   • Categoría comercial: debe coincidir EXACTAMENTE con Finanzas / Config → Contabilidad → categorías.'],
-            ['   • Área: opcional; si tiene valor debe existir en el mismo catálogo.'],
+            ['   • Rubro/categoría del proveedor: opcional si ya carga motivos de caja; si va, debe coincidir con Config → Contabilidad.'],
+            ['   • Área del proveedor: opcional (sugerencia de área solicitante); si va, debe existir en el catálogo.'],
             [''],
             ['2. Inferencia tipo documento'],
             ['   • Si «Tipo documento (RUC|DNI|CE)» está vacío, se deduce por longitud (11=RUC, 8=DNI, 9=CE).'],
@@ -553,7 +558,8 @@ export function ProviderManager({
             [
                 '   • Ej.: «Farmacia; Insumos:651010101» separando MOTIVOS con punto y coma o salto de línea.',
             ],
-            ['   • Cada pareja: Motivo:cuentaNivel o Motivo|cuenta. El MOTIVO debe existir en el catálogo (Config → Contabilidad) si ese catálogo está definido.'],
+            ['   • Cada pareja: Motivo:cuenta (la cuenta es opcional). El área solicitante NO va aquí: se elige al registrar el gasto.'],
+            ['   • El MOTIVO debe existir en el catálogo (Config → Contabilidad).'],
             [''],
             ['Columna (principal)', 'Descripción y alias compatibles'],
             [''],
@@ -566,8 +572,8 @@ export function ProviderManager({
                 'Solo dígitos. Alias: Documento, RUC (legado), Nº documento, Tax ID (si son solo dígitos).',
             ],
             ['Tipo documento (RUC|DNI|CE)', 'Valores: RUC, DNI o CE (o vacío para inferencia). Alias: Tipo de documento.'],
-            ['Categoría', 'Catálogo comercial. Alias: Categoría (Comercial), Categoria.'],
-            ['Área', 'Área interna. Alias: Area.'],
+            ['Categoría', 'Rubro del proveedor (directorio). Alias: Categoría (Comercial), Categoria.'],
+            ['Área', 'Área sugerida del proveedor (no define la cuenta). Alias: Area.'],
             [
                 'Tipo (Mercaderia|Servicios|Médico Externo|Gastos generales)',
                 'Valor exacto típico. Alias: Tipo, Tipo proveedor. «Gastos generales» = oficina, limpieza, refrigerio, etc.',
@@ -898,10 +904,6 @@ export function ProviderManager({
                                 invalidPettyMotive++;
                                 return;
                             }
-                            if (!line.commercialArea || !areas.includes(line.commercialArea)) {
-                                invalidPettyMotive++;
-                                return;
-                            }
                         }
                     }
 
@@ -958,7 +960,7 @@ export function ProviderManager({
                 }
                 if (invalidPettyMotive > 0) {
                     toast.error(
-                        `${invalidPettyMotive} fila(s) omitida(s): motivo/área de caja chica inválido. Use motivo y área del catálogo (ej. Motivo@Área:cuenta o Motivo|Área|cuenta).`,
+                        `${invalidPettyMotive} fila(s) omitida(s): motivo de caja chica inválido. Use Motivo:cuenta (el motivo debe existir en Config → Contabilidad).`,
                     );
                 }
                 if (invalidExpenseClassification > 0) {
@@ -1034,26 +1036,30 @@ export function ProviderManager({
     };
 
     /**
-     * Categoría comercial: obligatoria solo si el proveedor participa en caja chica.
-     * Área opcional; si se informa debe existir en catálogo.
+     * Rubro del proveedor (categoría): opcional si ya hay motivos de caja chica.
+     * Área del proveedor: opcional (sugerencia de área solicitante).
      */
     const validateCommercialCatalogFields = (
         category: string | undefined,
         area: string | undefined,
         options: { requireCategory: boolean }
     ): boolean => {
-        if (providerCategories.length === 0 || areas.length === 0) {
-            toast.error('Configure al menos una categoría y un área en Configuración → Contabilidad.');
+        if (providerCategories.length === 0) {
+            toast.error('Configure al menos una categoría en Configuración → Contabilidad.');
+            return false;
+        }
+        if (areas.length === 0) {
+            toast.error('Configure al menos un área en Configuración → Contabilidad.');
             return false;
         }
         const cat = (category ?? '').trim();
         const ar = (area ?? '').trim();
         if (options.requireCategory && !cat) {
-            toast.error('La categoría comercial es obligatoria cuando el proveedor participa en caja chica.');
+            toast.error('Indique el rubro del proveedor o configure al menos un motivo de caja chica.');
             return false;
         }
         if (cat && !providerCategories.includes(cat)) {
-            toast.error('Seleccione una categoría comercial válida del catálogo');
+            toast.error('Seleccione un rubro válido del catálogo');
             return false;
         }
         if (ar && !areas.includes(ar)) {
@@ -1065,7 +1071,6 @@ export function ProviderManager({
 
     const addPettyExpenseLine = () => {
         const first = pettyCashCommercialCategories[0] || '';
-        const firstArea = areas[0] || '';
         setCurrentProvider((p) => ({
             ...p,
             pettyExpenseLines: [
@@ -1073,7 +1078,6 @@ export function ProviderManager({
                 {
                     id: `pel-${Date.now()}`,
                     commercialCategory: first,
-                    commercialArea: firstArea,
                     defaultAccountingAccount: undefined,
                 },
             ],
@@ -1118,7 +1122,9 @@ export function ProviderManager({
             purchases: currentProvider.usageContexts?.purchases !== false,
             professionalFees: currentProvider.usageContexts?.professionalFees !== false,
         };
-        const requireCommercialCategory = uc.pettyCash;
+        const basePl = normalizeProviderPettyExpenseLines(currentProvider.pettyExpenseLines);
+        // Rubro del proveedor: obligatorio en caja chica solo si aún no hay motivos configurados.
+        const requireCommercialCategory = uc.pettyCash && basePl.length === 0;
 
         if (
             !validateCommercialCatalogFields(currentProvider.category, currentProvider.area, {
@@ -1128,34 +1134,12 @@ export function ProviderManager({
             return;
         }
 
-        const basePl = (currentProvider.pettyExpenseLines || [])
-            .filter((l) => l.commercialCategory?.trim())
-            .map((l) => ({
-                ...l,
-                commercialCategory: l.commercialCategory.trim(),
-                commercialArea: l.commercialArea?.trim() || undefined,
-                defaultAccountingAccount: l.defaultAccountingAccount?.trim() || undefined,
-            }));
-
-        let pl: typeof basePl = [];
+        let pl: ProviderPettyExpenseLine[] = [];
         if (uc.pettyCash) {
             pl = basePl;
-            const plKeys = pl.map((l) => `${l.commercialCategory.trim()}::${(l.commercialArea || '').trim()}`);
-            if (plKeys.length !== new Set(plKeys).size) {
-                toast.error('Cada combinación "motivo + área" debe ser única en la lista');
-                return;
-            }
             for (const l of pl) {
                 if (!pettyCashCommercialCategories.includes(l.commercialCategory)) {
                     toast.error(`Motivo "${l.commercialCategory}" no figura en el catálogo de caja chica.`);
-                    return;
-                }
-                if (!l.commercialArea?.trim()) {
-                    toast.error(`Seleccione un área para el motivo "${l.commercialCategory}".`);
-                    return;
-                }
-                if (!areas.includes(l.commercialArea)) {
-                    toast.error(`Área "${l.commercialArea}" no figura en el catálogo comercial.`);
                     return;
                 }
             }
@@ -1278,7 +1262,7 @@ export function ProviderManager({
             ruc: '',
             name: '',
             type: 'Mercaderia',
-            category: providerCategories[0] || 'Otros',
+            category: '',
             area: '',
             accountingAccount: '',
         });
@@ -1303,7 +1287,7 @@ export function ProviderManager({
             toast.error(`El ${docT} debe tener ${docLimit} dígitos numéricos`);
             return;
         }
-        if (!validateCommercialCatalogFields(simplePetty.category, simplePetty.area, { requireCategory: true })) {
+        if (!validateCommercialCatalogFields(simplePetty.category, simplePetty.area, { requireCategory: false })) {
             return;
         }
         if (providers.some((p) => providerDocDigitsEqual(p.ruc, rucNorm))) {
@@ -1363,9 +1347,7 @@ export function ProviderManager({
                 docIdentityType: docT,
                 ruc: normalizeDocIdentityDigits(provider.ruc || '', docT),
                 defaultExpenseCategory: migratedFlow ?? provider.defaultExpenseCategory,
-                pettyExpenseLines: provider.pettyExpenseLines?.length
-                    ? provider.pettyExpenseLines.map((l) => ({ ...l }))
-                    : [],
+                pettyExpenseLines: normalizeProviderPettyExpenseLines(provider.pettyExpenseLines),
                 usageContexts: mergeProviderUsageContexts(provider.usageContexts),
             });
         } else {
@@ -1567,6 +1549,7 @@ export function ProviderManager({
       () =>
         chartSelectOptionsWithOrphanExpenseClasses(chartOfAccounts, currentProvider.accountingAccount, {
           useLevel: CHART_OPERATIVE_LEVEL,
+          classPrefixes: PROVIDER_ACCOUNT_CLASS_PREFIXES,
         }),
       [chartOfAccounts, currentProvider.accountingAccount]
     );
@@ -1746,10 +1729,9 @@ export function ProviderManager({
                         <AlertTitle className="text-sm">Caja chica y motivos de gasto</AlertTitle>
                         <AlertDescription className="text-xs max-w-full">
                             <p className="m-0 text-pretty leading-relaxed text-muted-foreground">
-                                Para que el equipo pueda <strong className="text-foreground/90">registrar egresos</strong> contra
-                                este proveedor, <strong className="text-foreground/90">Contabilidad</strong> debe abrir{' '}
-                                <strong className="text-foreground/90">Editar proveedor</strong> y definir al menos un{' '}
-                                <strong className="text-foreground/90">motivo (caja chica)</strong> y la cuenta 62/63/64/65 asociada.
+                                Para registrar egresos, <strong className="text-foreground/90">Contabilidad</strong> debe editar
+                                el proveedor y definir <strong className="text-foreground/90">motivos de caja chica</strong> con
+                                su cuenta 62/63/64/65. El área solicitante se elige al registrar el gasto (no en el motivo).
                             </p>
                         </AlertDescription>
                     </Alert>
@@ -1829,16 +1811,19 @@ export function ProviderManager({
                             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Clasificación y cuenta</p>
                         <div className="space-y-2">
                             <Label>
-                                Categoría (comercial) <span className="text-red-500">*</span>
+                                Rubro del proveedor <span className="text-muted-foreground font-normal text-xs">(opcional)</span>
                             </Label>
                             <Select
-                                value={simplePetty.category}
-                                onValueChange={(val) => setSimplePetty((s) => ({ ...s, category: val }))}
+                                value={simplePetty.category || '__none__'}
+                                onValueChange={(val) =>
+                                    setSimplePetty((s) => ({ ...s, category: val === '__none__' ? '' : val }))
+                                }
                             >
                                 <SelectTrigger>
-                                    <SelectValue />
+                                    <SelectValue placeholder="Sin rubro" />
                                 </SelectTrigger>
                                 <SelectContent>
+                                    <SelectItem value="__none__">— Sin rubro —</SelectItem>
                                     {providerCategories.map((c) => (
                                         <SelectItem key={c} value={c}>
                                             {c}
@@ -1846,9 +1831,12 @@ export function ProviderManager({
                                     ))}
                                 </SelectContent>
                             </Select>
+                            <p className="text-[10px] text-muted-foreground">
+                                Clasificación del directorio. Los motivos y cuentas se configuran al editar el proveedor.
+                            </p>
                         </div>
                         <div className="space-y-2">
-                            <Label>Área (opcional)</Label>
+                            <Label>Área sugerida (opcional)</Label>
                             <Select
                                 value={simplePetty.area || '__none__'}
                                 onValueChange={(val) =>
@@ -1929,11 +1917,10 @@ export function ProviderManager({
                                 con el detalle y alias de columnas.
                             </span>
                             <span className="block text-xs text-muted-foreground">
-                                Mínimo obligatorio: <strong>Razón social</strong>, <strong>documento</strong> (RUC 11 / DNI 8 / CE
-                                9 dígitos, recomendado formato texto en Excel), <strong>Categoría</strong> (texto idéntico al
-                                catálogo en Finanzas → Config). <strong>Área</strong> opcional; si se informa, debe existir en
-                                el catálogo. Si el documento ya existe, se <strong>actualizarán todos los campos</strong>; si no,
-                                se creará un proveedor nuevo. Plantilla: <code className="text-[10px]">plantilla_importacion_proveedores_grooflow_v2.xlsx</code>.
+                                Mínimo obligatorio: <strong>Razón social</strong> y <strong>documento</strong> (RUC 11 / DNI 8 /
+                                CE 9). Rubro/categoría y área del proveedor son opcionales. Motivos de caja: formato{' '}
+                                <strong>Motivo:cuenta</strong>. Si el documento ya existe, se actualiza; si no, se crea.
+                                Plantilla: <code className="text-[10px]">plantilla_importacion_proveedores_grooflow_v2.xlsx</code>.
                             </span>
                         </DialogDescription>
                     </DialogHeader>
@@ -2233,15 +2220,11 @@ export function ProviderManager({
 
                             <div className="space-y-2">
                                 <Label>
-                                    Categoría (Comercial)
-                                    {currentProvider.usageContexts?.pettyCash !== false ? (
-                                        <span className="text-red-500"> *</span>
-                                    ) : (
-                                        <span className="text-muted-foreground font-normal text-xs">
-                                            {' '}
-                                            (opcional si no participa en caja chica)
-                                        </span>
-                                    )}
+                                    Rubro del proveedor
+                                    <span className="text-muted-foreground font-normal text-xs">
+                                        {' '}
+                                        (clasificación del directorio; no define la cuenta del gasto)
+                                    </span>
                                 </Label>
                                 <Select
                                     value={
@@ -2272,7 +2255,7 @@ export function ProviderManager({
                             </div>
 
                             <div className="space-y-2">
-                                <Label>Área (opcional)</Label>
+                                <Label>Área sugerida (opcional)</Label>
                                 <Select 
                                     value={currentProvider.area || '__none__'} 
                                     onValueChange={(val) =>
@@ -2292,10 +2275,13 @@ export function ProviderManager({
                                         ))}
                                     </SelectContent>
                                 </Select>
+                                <p className="text-[10px] text-muted-foreground">
+                                    Solo preselecciona el área solicitante al gastar; no define la cuenta contable.
+                                </p>
                             </div>
 
                             <div className="space-y-2">
-                                <Label>Cuenta contable (gasto)</Label>
+                                <Label>Cuenta contable (gasto / activo fijo)</Label>
                                 {chartOfAccounts.length > 0 ? (
                                     <Select
                                         value={currentProvider.accountingAccount || '__none__'}
@@ -2331,9 +2317,10 @@ export function ProviderManager({
                                         className="font-mono"
                                     />
                                 )}
-                                    <p className="text-[10px] text-muted-foreground">
-                                    Solo <strong>62 / 63 / 64 / 65</strong>, nivel {CHART_OPERATIVE_LEVEL}. Asientos y
-                                    caja chica. Plan en <strong>Contabilidad</strong>.
+                                <p className="text-[10px] text-muted-foreground">
+                                    Cuentas <strong>33</strong> (activo fijo / equipos) y{' '}
+                                    <strong>62 / 63 / 64 / 65</strong> (gastos), nivel {CHART_OPERATIVE_LEVEL}.
+                                    Opcional para consignantes. Plan en <strong>Contabilidad</strong>.
                                 </p>
                             </div>
                             </div>
@@ -2343,8 +2330,8 @@ export function ProviderManager({
                                     <div>
                                         <Label className="text-sm">Caja chica: motivos permitidos</Label>
                                         <p className="text-[10px] text-muted-foreground mt-0.5">
-                                            Al registrar un gasto, la cuenta sugerida sale de la combinación motivo + área.
-                                            Una fila = un motivo + área + cuenta (62/63/64/65).
+                                            Una fila = un motivo + cuenta 62/63/64/65. El área solicitante se elige al
+                                            registrar el gasto (un motivo sirve para varias áreas).
                                         </p>
                                     </div>
                                     <Button
@@ -2352,7 +2339,7 @@ export function ProviderManager({
                                         size="sm"
                                         variant="secondary"
                                         onClick={addPettyExpenseLine}
-                                        disabled={pettyCashCommercialCategories.length === 0 || areas.length === 0}
+                                        disabled={pettyCashCommercialCategories.length === 0}
                                     >
                                         <Plus className="h-3.5 w-3.5 mr-1" />
                                         Añadir motivo
@@ -2361,11 +2348,6 @@ export function ProviderManager({
                                 {pettyCashCommercialCategories.length === 0 ? (
                                     <p className="text-xs text-amber-700 dark:text-amber-300">
                                         No hay catálogo de “motivo caja chica” en el sistema. Revise Configuración → Contabilidad.
-                                    </p>
-                                ) : null}
-                                {areas.length === 0 ? (
-                                    <p className="text-xs text-amber-700 dark:text-amber-300">
-                                        No hay áreas comerciales configuradas. Revise Configuración → Contabilidad.
                                     </p>
                                 ) : null}
                                 <div className="space-y-2">
@@ -2381,7 +2363,7 @@ export function ProviderManager({
                                                 className="flex flex-col sm:flex-row gap-2 sm:items-end border rounded-md p-2 bg-background"
                                             >
                                                 <div className="flex-1 space-y-1 min-w-0">
-                                                    <Label className="text-xs">Motivo (categoría caja chica)</Label>
+                                                    <Label className="text-xs">Motivo del gasto</Label>
                                                     <Select
                                                         value={line.commercialCategory}
                                                         onValueChange={(v) =>
@@ -2395,28 +2377,6 @@ export function ProviderManager({
                                                             {pettyCashCommercialCategories.map((c) => (
                                                                 <SelectItem key={c} value={c}>
                                                                     {c}
-                                                                </SelectItem>
-                                                            ))}
-                                                        </SelectContent>
-                                                    </Select>
-                                                </div>
-                                                <div className="flex-1 space-y-1 min-w-0">
-                                                    <Label className="text-xs">
-                                                        Área <span className="text-destructive">*</span>
-                                                    </Label>
-                                                    <Select
-                                                        value={line.commercialArea || ''}
-                                                        onValueChange={(v) =>
-                                                            updatePettyLine(line.id, { commercialArea: v })
-                                                        }
-                                                    >
-                                                        <SelectTrigger>
-                                                            <SelectValue placeholder="Elegir área…" />
-                                                        </SelectTrigger>
-                                                        <SelectContent>
-                                                            {areas.map((a) => (
-                                                                <SelectItem key={a} value={a}>
-                                                                    {a}
                                                                 </SelectItem>
                                                             ))}
                                                         </SelectContent>

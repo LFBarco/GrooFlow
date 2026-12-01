@@ -87,6 +87,7 @@ export function CashbackInvoiceDialog({
   const [lookingUpRuc, setLookingUpRuc] = useState(false);
   const [providerCheck, setProviderCheck] = useState<(CashbackProviderCheck & { ruc: string }) | null>(null);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
 
   const editingId = editing?.id ?? null;
   useEffect(() => {
@@ -223,8 +224,25 @@ export function CashbackInvoiceDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(v) => !saving && onOpenChange(v)}>
-        <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto">
+      <Dialog
+        open={open}
+        onOpenChange={(v) => {
+          if (saving || qrScannerOpen) return;
+          onOpenChange(v);
+        }}
+      >
+        <DialogContent
+          className="max-h-[92vh] max-w-2xl overflow-y-auto"
+          onInteractOutside={(e) => {
+            if (qrScannerOpen || saving) e.preventDefault();
+          }}
+          onPointerDownOutside={(e) => {
+            if (qrScannerOpen || saving) e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (qrScannerOpen || saving) e.preventDefault();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{editing ? 'Corregir factura observada' : 'Subir factura'}</DialogTitle>
             <DialogDescription>
@@ -246,6 +264,7 @@ export function CashbackInvoiceDialog({
             error={showError('photo')}
             documentLabel="factura"
             onProcessingChange={setProcessingPhoto}
+            onScannerOpenChange={setQrScannerOpen}
           />
 
           <div className="grid gap-3 sm:grid-cols-6">

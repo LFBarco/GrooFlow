@@ -1,7 +1,8 @@
 /**
  * Gestión de inventario — equipos médicos y operativos, dashboard y mantenimientos.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { DataTablePaginationBar } from '../data-table/ClientDataTable';
 import * as XLSX from 'xlsx';
 import {
   Package,
@@ -19,7 +20,9 @@ import {
   QrCode,
   Trash2,
   FileSpreadsheet,
+  FileText,
   Printer,
+  Upload,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -42,14 +45,16 @@ import { toast } from 'sonner';
 import { ChartEmptyState, seriesHasValues } from '../ui/ChartEmptyState';
 
 import type {
+  InventoryAccountingOrigin,
   InventoryDataset,
   InventoryEquipment,
   InventoryMaintenanceKind,
   InventoryMaintenanceRecord,
   InventoryMaintenanceStatus,
 } from '../../types/inventory';
-import type { Provider } from '../../types';
+import type { ChartOfAccountEntry, Provider } from '../../types';
 import {
+  ACCOUNTING_ORIGIN_LABELS,
   buildInventoryAlerts,
   categoryDistribution,
   computeInventoryKpis,
@@ -63,7 +68,9 @@ import {
   sedeSummary,
   upcomingMaintenance,
   clearConsignmentFields,
+  isEquipmentAccountingFixedAsset,
   isEquipmentConsignment,
+  resolveAccountingOrigin,
 } from '../../utils/inventoryData';
 import { applyInventoryDatasetChange, type InventoryPersistFn } from '../../utils/inventoryPersist';
 import { generateEquipmentCode, parseInventoryQrScan } from '../../utils/inventoryCodeGenerator';
@@ -72,11 +79,16 @@ import {
   getCategoryLabel,
   getCategoryById,
   getCategoryPrefix,
+  resolveEquipmentDepreciationClassId,
 } from '../../utils/inventoryCategoryConfig';
+import { getPeruDepreciationClass } from '../../utils/inventoryDepreciationPeru';
 import { EquipmentFormDialog } from './EquipmentFormDialog';
+import { InventoryDepreciationPanel } from './InventoryDepreciationPanel';
 import { formatCurrencyEs } from '../../utils/numberFormat';
 import { InventoryCategoryConfigDialog } from './InventoryCategoryConfigDialog';
 import { InventoryQrScannerDialog } from './InventoryQrScannerDialog';
+import { InventoryImportDialog } from './InventoryImportDialog';
+import { INVENTORY_IMPORT_HEADERS } from '../../utils/inventoryImportExport';
 import { InventoryLabelPrintDialog } from './InventoryLabelPrintDialog';
 import { Checkbox } from '../ui/checkbox';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
@@ -102,6 +114,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { appConfirm } from '../ui/app-dialog';
 import {
+  AccountingOriginBadge,
   CategoryBadge,
   ConsignmentBadge,
   EquipmentStatusBadge,
@@ -129,12 +142,16 @@ export interface InventoryModuleProps {
   visibleSedes?: string[];
   defaultSede?: string;
   providers?: Provider[];
+  /** Plan de cuentas importado (Nivel 5) para cuentas 33 / 39 / 68 en categorías. */
+  chartOfAccounts?: ChartOfAccountEntry[];
   isLoading?: boolean;
   /** Sin permiso de escritura: consulta, escaneo e impresión de etiquetas. */
   canEdit?: boolean;
+  /** Nombre del usuario que registra equipos (queda en la ficha pública del QR). */
+  currentUserName?: string;
 }
 
-type InventoryTab = 'dashboard' | 'equipment' | 'maintenance';
+type InventoryTab = 'dashboard' | 'equipment' | 'maintenance' | 'depreciation';
 
 export function InventoryModule({
   dataset,
@@ -143,15 +160,21 @@ export function InventoryModule({
   visibleSedes = [],
   defaultSede = 'Principal',
   providers = [],
+  chartOfAccounts = [],
   isLoading = false,
   canEdit = true,
+  currentUserName = '',
 }: InventoryModuleProps) {
   const [tab, setTab] = useState<InventoryTab>('dashboard');
   const [sedeFilter, setSedeFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [floorFilter, setFloorFilter] = useState<string>('all');
+  const [roomFilter, setRoomFilter] = useState<string>('all');
+  const [locationDetailFilter, setLocationDetailFilter] = useState<string>('all');
   const [consignmentFilter, setConsignmentFilter] = useState<'all' | 'consignment' | 'owned'>('all');
+  const [accountingFilter, setAccountingFilter] = useState<'all' | InventoryAccountingOrigin | 'af_only' | 'no_invoice'>('all');
   const [maintStatusFilter, setMaintStatusFilter] = useState<string>('all');
   const [maintTypeFilter, setMaintTypeFilter] = useState<string>('all');
   const [equipmentDialog, setEquipmentDialog] = useState<InventoryEquipment | null>(null);
@@ -162,6 +185,7 @@ export function InventoryModule({
   const [qrScannerOpen, setQrScannerOpen] = useState(false);
 
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
   const activeCategories = useMemo(() => getActiveCategories(dataset), [dataset]);
@@ -202,13 +226,105 @@ export function InventoryModule({
 
   const sedeOptions = visibleSedes.length > 0 ? visibleSedes : [...new Set(dataset.equipment.map((e) => e.sede))];
 
+  const floorOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of viewDataset.equipment) {
+      const f = (e.floor || '').trim();
+      if (f) set.add(f);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  }, [viewDataset.equipment]);
+
+  const hasEquipmentWithoutFloor = useMemo(
+    () => viewDataset.equipment.some((e) => !(e.floor || '').trim()),
+    [viewDataset.equipment]
+  );
+
+  const roomOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of viewDataset.equipment) {
+      const f = (e.floor || '').trim();
+      if (floorFilter === '__none__' && f) continue;
+      if (floorFilter !== 'all' && floorFilter !== '__none__' && f !== floorFilter) continue;
+      const r = (e.room || '').trim();
+      if (r) set.add(r);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  }, [viewDataset.equipment, floorFilter]);
+
+  const hasEquipmentWithoutRoom = useMemo(
+    () =>
+      viewDataset.equipment.some((e) => {
+        const f = (e.floor || '').trim();
+        if (floorFilter === '__none__' && f) return false;
+        if (floorFilter !== 'all' && floorFilter !== '__none__' && f !== floorFilter) return false;
+        return !(e.room || '').trim();
+      }),
+    [viewDataset.equipment, floorFilter]
+  );
+
+  const locationDetailOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of viewDataset.equipment) {
+      const f = (e.floor || '').trim();
+      if (floorFilter === '__none__' && f) continue;
+      if (floorFilter !== 'all' && floorFilter !== '__none__' && f !== floorFilter) continue;
+      const r = (e.room || '').trim();
+      if (roomFilter === '__none__' && r) continue;
+      if (roomFilter !== 'all' && roomFilter !== '__none__' && r !== roomFilter) continue;
+      const d = (e.locationDetail || '').trim();
+      if (d) set.add(d);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  }, [viewDataset.equipment, floorFilter, roomFilter]);
+
+  const hasEquipmentWithoutLocationDetail = useMemo(
+    () =>
+      viewDataset.equipment.some((e) => {
+        const f = (e.floor || '').trim();
+        if (floorFilter === '__none__' && f) return false;
+        if (floorFilter !== 'all' && floorFilter !== '__none__' && f !== floorFilter) return false;
+        const r = (e.room || '').trim();
+        if (roomFilter === '__none__' && r) return false;
+        if (roomFilter !== 'all' && roomFilter !== '__none__' && r !== roomFilter) return false;
+        return !(e.locationDetail || '').trim();
+      }),
+    [viewDataset.equipment, floorFilter, roomFilter]
+  );
+
   const filteredEquipment = useMemo(() => {
     const q = search.trim().toLowerCase();
     return viewDataset.equipment.filter((e) => {
       if (statusFilter !== 'all' && e.status !== statusFilter) return false;
       if (categoryFilter !== 'all' && e.category !== categoryFilter) return false;
+      if (floorFilter === '__none__' && (e.floor || '').trim()) return false;
+      if (floorFilter !== 'all' && floorFilter !== '__none__' && (e.floor || '').trim() !== floorFilter) {
+        return false;
+      }
+      if (roomFilter === '__none__' && (e.room || '').trim()) return false;
+      if (roomFilter !== 'all' && roomFilter !== '__none__' && (e.room || '').trim() !== roomFilter) {
+        return false;
+      }
+      if (locationDetailFilter === '__none__' && (e.locationDetail || '').trim()) return false;
+      if (
+        locationDetailFilter !== 'all' &&
+        locationDetailFilter !== '__none__' &&
+        (e.locationDetail || '').trim() !== locationDetailFilter
+      ) {
+        return false;
+      }
       if (consignmentFilter === 'consignment' && !isEquipmentConsignment(e)) return false;
       if (consignmentFilter === 'owned' && isEquipmentConsignment(e)) return false;
+      if (accountingFilter === 'af_only' && !isEquipmentAccountingFixedAsset(e)) return false;
+      if (accountingFilter === 'no_invoice' && e.invoiceNumber?.trim()) return false;
+      if (
+        accountingFilter !== 'all' &&
+        accountingFilter !== 'af_only' &&
+        accountingFilter !== 'no_invoice' &&
+        resolveAccountingOrigin(e) !== accountingFilter
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         e.code.toLowerCase().includes(q) ||
@@ -218,11 +334,15 @@ export function InventoryModule({
         (e.serialNumber || '').toLowerCase().includes(q) ||
         (e.floor || '').toLowerCase().includes(q) ||
         (e.room || '').toLowerCase().includes(q) ||
+        (e.locationDetail || '').toLowerCase().includes(q) ||
         (e.consignorName || '').toLowerCase().includes(q) ||
-        (e.consignmentAgreementRef || '').toLowerCase().includes(q)
+        (e.consignmentAgreementRef || '').toLowerCase().includes(q) ||
+        (e.invoiceNumber || '').toLowerCase().includes(q) ||
+        (e.externalAfCode || '').toLowerCase().includes(q) ||
+        (e.internalAfCode || '').toLowerCase().includes(q)
       );
     });
-  }, [viewDataset.equipment, search, statusFilter, categoryFilter, consignmentFilter]);
+  }, [viewDataset.equipment, search, statusFilter, categoryFilter, floorFilter, roomFilter, locationDetailFilter, consignmentFilter, accountingFilter]);
 
   const filteredMaintenance = useMemo(() => {
     return viewDataset.maintenance
@@ -246,6 +366,31 @@ export function InventoryModule({
     () => dataset.equipment.filter((e) => selectedIds.has(e.id)),
     [dataset.equipment, selectedIds]
   );
+
+  const [equipPage, setEquipPage] = useState(1);
+  const [equipPageSize, setEquipPageSize] = useState(50);
+  const equipTotalPages = Math.max(1, Math.ceil(filteredEquipment.length / equipPageSize));
+  useEffect(() => {
+    setEquipPage((p) => Math.min(p, equipTotalPages));
+  }, [equipTotalPages]);
+  useEffect(() => {
+    setEquipPage(1);
+  }, [
+    search,
+    sedeFilter,
+    catFilter,
+    statusFilter,
+    originFilter,
+    floorFilter,
+    roomFilter,
+    locationDetailFilter,
+    equipPageSize,
+  ]);
+  const paginatedEquipment = useMemo(() => {
+    const start = (Math.max(1, equipPage) - 1) * equipPageSize;
+    return filteredEquipment.slice(start, start + equipPageSize);
+  }, [filteredEquipment, equipPage, equipPageSize]);
+
   const allFilteredSelected =
     filteredEquipment.length > 0 && filteredEquipment.every((e) => selectedIds.has(e.id));
   const toggleSelected = (id: string) =>
@@ -266,6 +411,21 @@ export function InventoryModule({
   const persist = async (next: InventoryDataset, msg?: string) =>
     applyInventoryDatasetChange(setDataset, onPersistDataset, next, msg);
 
+  const markLabelsPrinted = (ids: string[]) => {
+    if (!canEdit || ids.length === 0) return;
+    const t = new Date().toISOString();
+    const idSet = new Set(ids);
+    void persist({
+      ...dataset,
+      equipment: dataset.equipment.map((e) =>
+        idSet.has(e.id) ? { ...e, lastLabelPrintedAt: t, updatedAt: t } : e
+      ),
+    });
+    if (equipmentDialog && idSet.has(equipmentDialog.id)) {
+      setEquipmentDialog({ ...equipmentDialog, lastLabelPrintedAt: t, updatedAt: t });
+    }
+  };
+
   const applyGeneratedCode = (draft: InventoryEquipment): InventoryEquipment => {
     const prefix = getCategoryPrefix(dataset, draft.category);
     const code = generateEquipmentCode({
@@ -282,6 +442,12 @@ export function InventoryModule({
   const openNewEquipment = () => {
     const t = new Date().toISOString();
     const cat = getCategoryById(dataset, defaultCategoryId);
+    const depreciationClassId = resolveEquipmentDepreciationClassId(
+      dataset,
+      defaultCategoryId,
+      cat?.depreciationClassId
+    );
+    const depCls = getPeruDepreciationClass(depreciationClassId);
     const draft: InventoryEquipment = {
       id: newId('inv-eq'),
       code: '',
@@ -292,7 +458,13 @@ export function InventoryModule({
       sede: defaultSede,
       purchaseValue: 0,
       currentValue: 0,
+      depreciationClassId,
+      depreciationAnnualPct: depCls?.annualPct,
+      usefulLifeYears: depCls?.usefulLifeYears,
+      accountingOrigin: 'pending_accounting',
+      isAccountingFixedAsset: false,
       isConsignment: false,
+      createdByName: currentUserName.trim() || undefined,
       createdAt: t,
       updatedAt: t,
     };
@@ -305,42 +477,48 @@ export function InventoryModule({
       toast.error('No hay equipos para exportar.');
       return;
     }
-    const headers = [
-      'Código',
-      'Nombre equipo',
-      'Categoría',
-      'Estado',
-      'Sede',
-      'Piso',
-      'Ambiente',
-      'Marca',
-      'Modelo',
-      'N° Serie',
-      'Valor Compra',
-      'Valor Actual',
-      'Consignación',
-      'Proveedor',
-    ];
+    const headers = [...INVENTORY_IMPORT_HEADERS];
     const rows = filteredEquipment.map((eq) => {
       const cat = getCategoryById(dataset, eq.category);
+      const origin = resolveAccountingOrigin(eq);
       return [
         eq.code,
         eq.name,
         cat?.label ?? eq.category,
-        eq.status === 'active' ? 'Activo' : eq.status === 'maintenance' ? 'Mantenimiento' : eq.status === 'critical' ? 'Crítico' : 'Inactivo',
+        eq.kind === 'operational' ? 'Operativo' : 'Médico',
+        eq.status === 'active'
+          ? 'Activo'
+          : eq.status === 'maintenance'
+            ? 'Mantenimiento'
+            : eq.status === 'critical'
+              ? 'Crítico'
+              : 'Inactivo',
         eq.sede,
         eq.floor ?? '',
         eq.room ?? '',
+        eq.locationDetail ?? '',
         eq.brand ?? '',
         eq.model ?? '',
         eq.serialNumber ?? '',
+        eq.purchaseDate ?? '',
         eq.purchaseValue ?? 0,
         eq.currentValue ?? 0,
+        eq.usefulLifeYears ?? '',
+        eq.invoiceNumber ?? '',
+        eq.invoiceDate ?? '',
+        eq.externalAfCode ?? '',
+        eq.internalAfCode ?? '',
+        ACCOUNTING_ORIGIN_LABELS[origin],
+        eq.providerName ?? '',
+        eq.nextMaintenanceDate ?? '',
+        eq.warrantyUntil ?? '',
         eq.isConsignment ? 'Sí' : 'No',
-        eq.supplierName ?? '',
+        eq.consignorName ?? '',
+        eq.notes ?? '',
       ];
     });
     const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws['!cols'] = headers.map((h) => ({ wch: Math.max(h.length + 4, 14) }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Equipos');
     XLSX.writeFile(wb, `inventario_equipos_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -407,6 +585,10 @@ export function InventoryModule({
       name,
       updatedAt: t,
       createdAt: equipmentDialog.createdAt || t,
+      createdByName:
+        equipmentDialog.createdByName?.trim() ||
+        (isNewEquipment ? currentUserName.trim() || undefined : undefined) ||
+        baseRow.createdByName,
     };
     const nextBase = isNewEquipment
       ? { ...dataset, equipment: [...dataset.equipment, row] }
@@ -447,7 +629,43 @@ export function InventoryModule({
     };
     const ok = await persist(next, 'Equipo eliminado.');
     if (ok) {
+      setSelectedIds((prev) => {
+        if (!prev.has(target.id)) return prev;
+        const copy = new Set(prev);
+        copy.delete(target.id);
+        return copy;
+      });
       if (equipmentDialog?.id === target.id) {
+        setEquipmentDialog(null);
+        setIsNewEquipment(false);
+      }
+    }
+  };
+
+  const deleteSelectedEquipment = async () => {
+    if (!canEdit || selectedIds.size === 0) return;
+    const targets = dataset.equipment.filter((e) => selectedIds.has(e.id));
+    if (targets.length === 0) {
+      setSelectedIds(new Set());
+      return;
+    }
+    const idSet = new Set(targets.map((e) => e.id));
+    const maintCount = dataset.maintenance.filter((m) => idSet.has(m.equipmentId)).length;
+    const msg =
+      maintCount > 0
+        ? `¿Eliminar ${targets.length} equipo(s) seleccionado(s)? También se quitarán ${maintCount} mantenimiento(s) vinculado(s). Esta acción no se puede deshacer.`
+        : `¿Eliminar ${targets.length} equipo(s) seleccionado(s)? Esta acción no se puede deshacer.`;
+    if (!(await appConfirm(msg))) return;
+
+    const next: InventoryDataset = {
+      ...dataset,
+      equipment: dataset.equipment.filter((e) => !idSet.has(e.id)),
+      maintenance: dataset.maintenance.filter((m) => !idSet.has(m.equipmentId)),
+    };
+    const ok = await persist(next, `Se eliminaron ${targets.length} equipo(s).`);
+    if (ok) {
+      setSelectedIds(new Set());
+      if (equipmentDialog && idSet.has(equipmentDialog.id)) {
         setEquipmentDialog(null);
         setIsNewEquipment(false);
       }
@@ -541,12 +759,14 @@ export function InventoryModule({
         onOpenChange={setLabelDialogOpen}
         equipment={selectedEquipment.length > 0 ? selectedEquipment : filteredEquipment}
         scopeLabel={selectedEquipment.length > 0 ? 'seleccionados' : 'del filtro actual'}
+        onPrinted={(ids) => markLabelsPrinted(ids)}
       />
 
       <InventoryCategoryConfigDialog
         open={categoryConfigOpen}
         onOpenChange={setCategoryConfigOpen}
         dataset={dataset}
+        chartOfAccounts={chartOfAccounts}
         onSave={persist}
       />
 
@@ -557,10 +777,11 @@ export function InventoryModule({
       />
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as InventoryTab)}>
-        <TabsList className="grid w-full max-w-lg grid-cols-3">
+        <TabsList className="grid w-full max-w-3xl grid-cols-2 sm:grid-cols-4">
           <TabsTrigger value="dashboard">Panel</TabsTrigger>
           <TabsTrigger value="equipment" data-testid="inventory-tab-equipment">Equipos</TabsTrigger>
           <TabsTrigger value="maintenance">Mantenimientos</TabsTrigger>
+          <TabsTrigger value="depreciation">Depreciación</TabsTrigger>
         </TabsList>
 
         <TabsContent value="dashboard" className="space-y-6 mt-6">
@@ -585,8 +806,35 @@ export function InventoryModule({
               sub={
                 kpis.consignmentCount > 0
                   ? `${kpis.consignmentCount} en consignación · Deprec. ${formatCompactCurrency(kpis.totalDepreciation)}`
-                  : `Depreciación: ${formatCompactCurrency(kpis.totalDepreciation)} acumulada`
+                  : `Depreciación AF: ${formatCompactCurrency(kpis.totalDepreciation)} · ${kpis.accountingFixedAssetCount} AF`
               }
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <KpiCard
+              icon={FileText}
+              label="Pend. contabilidad"
+              value={String(kpis.accountingPending)}
+              sub="Por clasificar o registrar en AF"
+            />
+            <KpiCard
+              icon={CheckCircle2}
+              label="Externo + interno"
+              value={String(kpis.accountingExternalInternal)}
+              sub="Factura en ambas contabilidades"
+            />
+            <KpiCard
+              icon={FileSpreadsheet}
+              label="Solo interno"
+              value={String(kpis.accountingInternalOnly)}
+              sub="AF interno (aún no en externo)"
+            />
+            <KpiCard
+              icon={Package}
+              label="Solo físico"
+              value={String(kpis.accountingPhysicalOnly)}
+              sub="Sin factura / no AF contable"
             />
           </div>
 
@@ -599,6 +847,19 @@ export function InventoryModule({
                   {kpis.critical > 0 && <li>· {kpis.critical} equipo(s) en estado CRÍTICO</li>}
                   {kpis.overdueMaintenance > 0 && <li>· {kpis.overdueMaintenance} mantenimiento(s) VENCIDO(S)</li>}
                 </ul>
+              </div>
+            </div>
+          )}
+
+          {kpis.accountingPending > 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900/50 p-4 flex gap-3">
+              <FileText className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-amber-900 dark:text-amber-200">Conciliación contable</p>
+                <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
+                  {kpis.accountingPending} equipo(s) pendiente(s) de contabilidad. Use el filtro «Pendiente de
+                  contabilidad» en Equipos para completar factura y origen AF.
+                </p>
               </div>
             </div>
           )}
@@ -748,6 +1009,12 @@ export function InventoryModule({
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {canEdit && selectedIds.size > 0 && (
+                <Button variant="destructive" onClick={() => void deleteSelectedEquipment()}>
+                  <Trash2 className="h-4 w-4 mr-1" />
+                  Eliminar seleccionados ({selectedIds.size})
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setLabelDialogOpen(true)} disabled={filteredEquipment.length === 0 && selectedIds.size === 0}>
                 <Printer className="h-4 w-4 mr-1" />
                 {selectedIds.size > 0 ? `Imprimir etiquetas (${selectedIds.size})` : 'Imprimir etiquetas'}
@@ -757,6 +1024,10 @@ export function InventoryModule({
               </Button>
               {canEdit && (
                 <>
+                  <Button variant="outline" onClick={() => setImportDialogOpen(true)}>
+                    <Upload className="h-4 w-4 mr-1" />
+                    Importar Excel
+                  </Button>
                   <Button variant="outline" onClick={() => setCategoryConfigOpen(true)}>
                     <Settings2 className="h-4 w-4 mr-1" />
                     Categorías
@@ -772,7 +1043,7 @@ export function InventoryModule({
           <div className="flex flex-wrap gap-2">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input className="pl-9" placeholder="Buscar por nombre, código, marca, serie…" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <Input className="pl-9" placeholder="Buscar nombre, código, factura, AF…" value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
             <Button variant="outline" onClick={() => setQrScannerOpen(true)} title="Escanear QR o código de barras">
               <QrCode className="h-4 w-4 mr-1" />
@@ -803,6 +1074,70 @@ export function InventoryModule({
                 <SelectItem value="all">Todos</SelectItem>
                 <SelectItem value="owned">Propios</SelectItem>
                 <SelectItem value="consignment">Consignación</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={accountingFilter}
+              onValueChange={(v) => setAccountingFilter(v as typeof accountingFilter)}
+            >
+              <SelectTrigger className="w-[200px]"><SelectValue placeholder="Contabilidad" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Toda contabilidad</SelectItem>
+                <SelectItem value="pending_accounting">Pendiente de contabilidad</SelectItem>
+                <SelectItem value="external_internal">Externo + interno</SelectItem>
+                <SelectItem value="internal_only">Solo interno</SelectItem>
+                <SelectItem value="physical_only">Solo físico</SelectItem>
+                <SelectItem value="af_only">Solo AF contables</SelectItem>
+                <SelectItem value="no_invoice">Sin nº de factura</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={floorFilter}
+              onValueChange={(v) => {
+                setFloorFilter(v);
+                setRoomFilter('all');
+                setLocationDetailFilter('all');
+              }}
+            >
+              <SelectTrigger className="w-[150px]"><SelectValue placeholder="Piso" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos los pisos</SelectItem>
+                {floorOptions.map((f) => (
+                  <SelectItem key={f} value={f}>Piso {f}</SelectItem>
+                ))}
+                {hasEquipmentWithoutFloor && (
+                  <SelectItem value="__none__">Sin piso</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            <Select
+              value={roomFilter}
+              onValueChange={(v) => {
+                setRoomFilter(v);
+                setLocationDetailFilter('all');
+              }}
+            >
+              <SelectTrigger className="w-[170px]"><SelectValue placeholder="Sala / Área" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todas las salas</SelectItem>
+                {roomOptions.map((r) => (
+                  <SelectItem key={r} value={r}>{r}</SelectItem>
+                ))}
+                {hasEquipmentWithoutRoom && (
+                  <SelectItem value="__none__">Sin sala</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            <Select value={locationDetailFilter} onValueChange={setLocationDetailFilter}>
+              <SelectTrigger className="w-[190px]"><SelectValue placeholder="Detalle ubicación" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todo detalle ubicación</SelectItem>
+                {locationDetailOptions.map((d) => (
+                  <SelectItem key={d} value={d}>{d}</SelectItem>
+                ))}
+                {hasEquipmentWithoutLocationDetail && (
+                  <SelectItem value="__none__">Sin detalle ubicación</SelectItem>
+                )}
               </SelectContent>
             </Select>
           </div>
@@ -839,7 +1174,7 @@ export function InventoryModule({
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filteredEquipment.map((e) => (
+                  paginatedEquipment.map((e) => (
                     <TableRow key={e.id} className="cursor-pointer hover:bg-muted/50" onClick={() => { setIsNewEquipment(false); setEquipmentDialog(e); }}>
                       <TableCell onClick={(ev) => ev.stopPropagation()}>
                         <Checkbox
@@ -852,14 +1187,22 @@ export function InventoryModule({
                       <TableCell>
                         <div className="font-medium">{e.name}</div>
                         <div className="text-xs text-muted-foreground">{e.brand} {e.model}</div>
-                        {isEquipmentConsignment(e) ? (
-                          <div className="mt-1 flex flex-wrap items-center gap-1">
-                            <ConsignmentBadge status={e.consignmentStatus ?? 'active'} compact />
-                            {e.consignorName ? (
-                              <span className="text-xs text-muted-foreground">· {e.consignorName}</span>
-                            ) : null}
-                          </div>
-                        ) : null}
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <AccountingOriginBadge origin={resolveAccountingOrigin(e)} compact />
+                          {e.invoiceNumber ? (
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {e.invoiceNumber}
+                            </span>
+                          ) : null}
+                          {isEquipmentConsignment(e) ? (
+                            <>
+                              <ConsignmentBadge status={e.consignmentStatus ?? 'active'} compact />
+                              {e.consignorName ? (
+                                <span className="text-xs text-muted-foreground">· {e.consignorName}</span>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </div>
                       </TableCell>
                       <TableCell className="text-sm">
                         <div>{e.sede}</div>
@@ -915,6 +1258,34 @@ export function InventoryModule({
                 )}
               </TableBody>
             </Table>
+            {filteredEquipment.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span>
+                    Mostrando {Math.min(filteredEquipment.length, (equipPage - 1) * equipPageSize + 1)}–
+                    {Math.min(filteredEquipment.length, equipPage * equipPageSize)} de{' '}
+                    {filteredEquipment.length} equipos
+                  </span>
+                  <select
+                    aria-label="Equipos por página"
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                    value={equipPageSize}
+                    onChange={(ev) => setEquipPageSize(Number(ev.target.value) || 50)}
+                  >
+                    {[25, 50, 100, 250].map((n) => (
+                      <option key={n} value={n}>
+                        {n} / pág.
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <DataTablePaginationBar
+                  page={equipPage}
+                  totalPages={equipTotalPages}
+                  onPageChange={setEquipPage}
+                />
+              </div>
+            )}
           </Card>
         </TabsContent>
 
@@ -1009,6 +1380,10 @@ export function InventoryModule({
             })}
           </div>
         </TabsContent>
+
+        <TabsContent value="depreciation" className="space-y-4 mt-6">
+          <InventoryDepreciationPanel dataset={dataset} equipment={viewDataset.equipment} />
+        </TabsContent>
       </Tabs>
 
       <EquipmentFormDialog
@@ -1017,14 +1392,33 @@ export function InventoryModule({
         dataset={dataset}
         sedeOptions={sedeOptions}
         providers={providers}
+        chartOfAccounts={chartOfAccounts}
         activeCategories={activeCategories}
         onOpenChange={(open) => !open && setEquipmentDialog(null)}
         onChange={setEquipmentDialog}
         onRegenerateCode={regenerateEquipmentCode}
         onSave={() => void saveEquipment()}
         onDelete={!isNewEquipment && equipmentDialog ? () => void deleteEquipment(equipmentDialog) : undefined}
+        onLabelPrinted={(id) => markLabelsPrinted([id])}
         applyGeneratedCode={applyGeneratedCode}
         canEdit={canEdit}
+        currentUserName={currentUserName}
+      />
+
+      <InventoryImportDialog
+        open={importDialogOpen}
+        onOpenChange={setImportDialogOpen}
+        dataset={dataset}
+        categories={activeCategories}
+        sedeOptions={sedeOptions}
+        defaultSede={defaultSede}
+        currentUserName={currentUserName}
+        onApplyImport={async (nextDataset, { createdCount, updatedCount }) => {
+          const parts: string[] = [];
+          if (createdCount > 0) parts.push(`${createdCount} creado(s)`);
+          if (updatedCount > 0) parts.push(`${updatedCount} actualizado(s)`);
+          return persist(nextDataset, `Importación completada: ${parts.join(', ')}.`);
+        }}
       />
 
       <Dialog open={maintDialog != null} onOpenChange={(o) => !o && setMaintDialog(null)}>

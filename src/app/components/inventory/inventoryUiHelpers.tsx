@@ -1,9 +1,15 @@
 import type {
+  InventoryAccountingOrigin,
   InventoryEquipmentStatus,
   InventoryConsignmentStatus,
   InventoryMaintenanceStatus,
 } from '../../types/inventory';
-import { CONSIGNMENT_STATUS_LABELS, INVENTORY_STATUS_LABELS, MAINTENANCE_STATUS_LABELS } from '../../utils/inventoryData';
+import {
+  ACCOUNTING_ORIGIN_LABELS,
+  CONSIGNMENT_STATUS_LABELS,
+  INVENTORY_STATUS_LABELS,
+  MAINTENANCE_STATUS_LABELS,
+} from '../../utils/inventoryData';
 import { Badge } from '../ui/badge';
 
 const CATEGORY_STYLES: Record<string, string> = {
@@ -94,6 +100,43 @@ export function ConsignmentBadge({
       }`}
     >
       {compact ? 'Consignación' : `Consignación · ${CONSIGNMENT_STATUS_LABELS[status]}`}
+    </span>
+  );
+}
+
+const ACCOUNTING_ORIGIN_STYLES: Record<InventoryAccountingOrigin, string> = {
+  external_internal:
+    'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-300',
+  internal_only:
+    'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-900/20 dark:text-sky-300',
+  physical_only:
+    'bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300',
+  pending_accounting:
+    'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/20 dark:text-amber-300',
+};
+
+export function AccountingOriginBadge({
+  origin,
+  compact,
+}: {
+  origin: InventoryAccountingOrigin;
+  compact?: boolean;
+}) {
+  const label = ACCOUNTING_ORIGIN_LABELS[origin];
+  return (
+    <span
+      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${ACCOUNTING_ORIGIN_STYLES[origin]}`}
+      title={label}
+    >
+      {compact
+        ? origin === 'external_internal'
+          ? 'Ext+Int'
+          : origin === 'internal_only'
+            ? 'Solo int.'
+            : origin === 'physical_only'
+              ? 'Solo fís.'
+              : 'Pend. contab.'
+        : label}
     </span>
   );
 }

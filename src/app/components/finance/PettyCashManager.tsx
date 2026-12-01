@@ -4,6 +4,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
+import { DataTablePaginationBar } from '../data-table/ClientDataTable';
 import { Badge } from '../ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { 
@@ -30,6 +31,7 @@ import {
     getDocIdentityDigitLimit,
     isCompleteDocIdentity,
     normalizeDocIdentityDigits,
+    providerDocDigitsEqual,
 } from '../../utils/pettyCashDocIdentity';
 import { es } from 'date-fns/locale';
 import { toast } from 'sonner';
@@ -280,9 +282,7 @@ export function PettyCashManager({
     const editDocIdentityComplete = isCompleteDocIdentity(editDocType, editNormDoc);
     const editCatalogMatch = useMemo(() => {
         if (!editDocIdentityComplete) return null;
-        return (
-            providers.find((p) => (p.ruc || '').replace(/\D/g, '') === editNormDoc) || null
-        );
+        return providers.find((p) => providerDocDigitsEqual(p.ruc, editNormDoc)) || null;
     }, [providers, editNormDoc, editDocIdentityComplete]);
 
     useEffect(() => {
@@ -396,6 +396,38 @@ export function PettyCashManager({
     const currentWeekExpenses = useMemo(() => {
         return custodianTransactions.filter((e) => weekKeyMatches(e.weekNumber, selectedWeek));
     }, [custodianTransactions, selectedWeek]);
+
+    const filteredWeekExpenses = useMemo(() => {
+        const q = searchTerm.toLowerCase();
+        if (!q) return currentWeekExpenses;
+        return currentWeekExpenses.filter((e) => {
+            const nro = (e.voucherNumber || e.receiptNumber || '').toLowerCase();
+            const ser = (e.docSeries || '').toLowerCase();
+            return (
+                e.description.toLowerCase().includes(q) ||
+                e.requester.toLowerCase().includes(q) ||
+                (e.providerName || '').toLowerCase().includes(q) ||
+                (e.docNumber || '').toLowerCase().includes(q) ||
+                nro.includes(q) ||
+                ser.includes(q) ||
+                (e.receiptType || '').toLowerCase().includes(q)
+            );
+        });
+    }, [currentWeekExpenses, searchTerm]);
+
+    const [expensesPage, setExpensesPage] = useState(1);
+    const [expensesPageSize, setExpensesPageSize] = useState(50);
+    const expensesTotalPages = Math.max(1, Math.ceil(filteredWeekExpenses.length / expensesPageSize));
+    useEffect(() => {
+        setExpensesPage(1);
+    }, [searchTerm, selectedWeek, selectedCustodianId, expensesPageSize]);
+    useEffect(() => {
+        setExpensesPage((p) => Math.min(p, expensesTotalPages));
+    }, [expensesTotalPages]);
+    const paginatedWeekExpenses = useMemo(() => {
+        const start = (Math.max(1, expensesPage) - 1) * expensesPageSize;
+        return filteredWeekExpenses.slice(start, start + expensesPageSize);
+    }, [filteredWeekExpenses, expensesPage, expensesPageSize]);
 
     const fundWeekTransactions = useMemo(
         () => custodianFundTransactions.filter((e) => weekKeyMatches(e.weekNumber, selectedWeek)),
@@ -1945,26 +1977,7 @@ ${signatures}
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {(() => {
-                                        const q = searchTerm.toLowerCase();
-                                        const filtered = currentWeekExpenses.filter((e) => {
-                                            if (!q) return true;
-                                            const nro = (e.voucherNumber || e.receiptNumber || '').toLowerCase();
-                                            const ser = (e.docSeries || '').toLowerCase();
-                                            return (
-                                                e.description.toLowerCase().includes(q) ||
-                                                e.requester.toLowerCase().includes(q) ||
-                                                (e.providerName || '').toLowerCase().includes(q) ||
-                                                (e.docNumber || '').toLowerCase().includes(q) ||
-                                                nro.includes(q) ||
-                                                ser.includes(q) ||
-                                                (e.receiptType || '').toLowerCase().includes(q)
-                                            );
-                                        });
-                                        return (
-                                            <>
-                                    {filtered
-                                        .map((expense) => {
+                                    {paginatedWeekExpenses.map((expense) => {
                                             const isFundDelivery = isFundDeliveryIncome(expense);
                                             const tipoDoc = isFundDelivery
                                                 ? '—'
@@ -2204,18 +2217,53 @@ ${signatures}
                                             </TableCell>
                                         </TableRow>
                                     )}
-                                    {currentWeekExpenses.length > 0 && filtered.length === 0 && (
+                                    {currentWeekExpenses.length > 0 && filteredWeekExpenses.length === 0 && (
                                         <TableRow>
                                             <TableCell colSpan={10} className="text-center py-8 text-muted-foreground">
                                                 Ningún movimiento coincide con la búsqueda.
                                             </TableCell>
                                         </TableRow>
                                     )}
-                                            </>
-                                        );
-                                    })()}
                                 </TableBody>
                             </Table>
+                            {filteredWeekExpenses.length > 0 && (
+                                <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm">
+                                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                        <span>
+                                            Mostrando{' '}
+                                            {Math.min(
+                                                filteredWeekExpenses.length,
+                                                (expensesPage - 1) * expensesPageSize + 1
+                                            )}
+                                            –
+                                            {Math.min(
+                                                filteredWeekExpenses.length,
+                                                expensesPage * expensesPageSize
+                                            )}{' '}
+                                            de {filteredWeekExpenses.length} movimientos
+                                        </span>
+                                        <select
+                                            aria-label="Movimientos por página"
+                                            className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                                            value={expensesPageSize}
+                                            onChange={(ev) =>
+                                                setExpensesPageSize(Number(ev.target.value) || 50)
+                                            }
+                                        >
+                                            {[25, 50, 100].map((n) => (
+                                                <option key={n} value={n}>
+                                                    {n} / pág.
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <DataTablePaginationBar
+                                        page={expensesPage}
+                                        totalPages={expensesTotalPages}
+                                        onPageChange={setExpensesPage}
+                                    />
+                                </div>
+                            )}
                         </div>
                     </TabsContent>
 

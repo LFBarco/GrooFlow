@@ -33,10 +33,13 @@ function pickInventoryList<T extends { id: string }>(
 export function mergeInventoryKvAndSql(kv: InventoryDataset, sql: InventoryDataset): InventoryDataset {
   const nk = normalizeInventoryDataset(kv);
   const ns = normalizeInventoryDataset(sql);
+  // SQL de inventario solo persiste equipment/maintenance; categoryConfig vive en KV.
   const categoryConfig =
-    (ns.categoryConfig?.length ?? 0) >= (nk.categoryConfig?.length ?? 0)
-      ? ns.categoryConfig
-      : nk.categoryConfig;
+    (kv.categoryConfig?.length ?? 0) > 0
+      ? nk.categoryConfig
+      : (ns.categoryConfig?.length ?? 0) > 0
+        ? ns.categoryConfig
+        : nk.categoryConfig;
   return normalizeInventoryDataset({
     equipment: pickInventoryList(nk.equipment, ns.equipment, (e) => timestampOf(e.updatedAt || e.createdAt)),
     maintenance: pickInventoryList(nk.maintenance, ns.maintenance, (m) =>

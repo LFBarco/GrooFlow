@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -76,7 +76,13 @@ export function AsistenciaOrgConfigDialog({
 }: Props) {
   const [draft, setDraft] = useState<AsistenciaSettings>(() => buildDraft(settings));
 
-  const syncDraft = () => setDraft(buildDraft(settings));
+  // Sincronizar al abrir el diálogo (Radix no dispara onOpenChange(true) desde prop controlada).
+  useEffect(() => {
+    if (open) {
+      setDraft(buildDraft(settings));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const patchReq = (id: string, patch: Partial<AsistenciaOrgRequirement>) => {
     setDraft((d) => ({
@@ -228,13 +234,7 @@ export function AsistenciaOrgConfigDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(v) => {
-        if (v) syncDraft();
-        onOpenChange(v);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Estructura organizacional — plantilla por sede</DialogTitle>

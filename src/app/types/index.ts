@@ -68,9 +68,12 @@ export interface RecurringExpense {
 /** Línea de “motivo de gasto” permitido en caja chica + cuenta contable sugerida (por proveedor). */
 export interface ProviderPettyExpenseLine {
   id: string;
-  /** Categoría / motivo (mismo catálogo que caja chica, Config. → Contabilidad). */
+  /** Motivo de gasto (catálogo Config. → Contabilidad → Categorías). */
   commercialCategory: string;
-  /** Área solicitante que, junto con el motivo, define la cuenta sugerida. */
+  /**
+   * @deprecated Ya no forma parte de la clave Motivo→Cuenta.
+   * Se ignora al normalizar; puede existir en datos legacy (motivo×área).
+   */
   commercialArea?: string;
   /** Cuenta 62/63/64/65 sugerida para este motivo. */
   defaultAccountingAccount?: string;

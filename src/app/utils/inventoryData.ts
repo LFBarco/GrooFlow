@@ -10,6 +10,7 @@ import {
 } from 'date-fns';
 import { es } from 'date-fns/locale';
 import type {
+  InventoryAccountingOrigin,
   InventoryComputedAlert,
   InventoryConsignmentStatus,
   InventoryDataset,
@@ -18,6 +19,7 @@ import type {
   InventoryKpis,
   InventoryMaintenanceRecord,
   InventoryMaintenanceStatus,
+  InventoryNoInvoiceReason,
 } from '../types/inventory';
 import {
   getCategoryLabel,
@@ -49,8 +51,63 @@ export const CONSIGNMENT_STATUS_LABELS: Record<InventoryConsignmentStatus, strin
   expired: 'Vencido',
 };
 
+export const ACCOUNTING_ORIGIN_LABELS: Record<InventoryAccountingOrigin, string> = {
+  external_internal: 'Externo + interno',
+  internal_only: 'Solo interno',
+  physical_only: 'Solo físico (sin factura)',
+  pending_accounting: 'Pendiente de contabilidad',
+};
+
+export const NO_INVOICE_REASON_OPTIONS: { id: InventoryNoInvoiceReason; label: string }[] = [
+  { id: 'legacy', label: 'Legado / histórico sin documento' },
+  { id: 'donation', label: 'Donación' },
+  { id: 'consignment', label: 'Consignación' },
+  { id: 'below_threshold', label: 'Bajo umbral de AF' },
+  { id: 'missing_docs', label: 'Documento extraviado / pendiente' },
+  { id: 'other', label: 'Otro' },
+];
+
 export function isEquipmentConsignment(eq: InventoryEquipment): boolean {
   return eq.isConsignment === true;
+}
+
+/** Origen efectivo (legacy sin campo → pendiente de clasificar). */
+export function resolveAccountingOrigin(eq: InventoryEquipment): InventoryAccountingOrigin {
+  const o = eq.accountingOrigin;
+  if (
+    o === 'external_internal' ||
+    o === 'internal_only' ||
+    o === 'physical_only' ||
+    o === 'pending_accounting'
+  ) {
+    return o;
+  }
+  return 'pending_accounting';
+}
+
+/**
+ * AF contable: deprecia / patrimonio. Consignación nunca.
+ * Si el flag no está, se infiere del origen.
+ */
+export function isEquipmentAccountingFixedAsset(eq: InventoryEquipment): boolean {
+  if (isEquipmentConsignment(eq)) return false;
+  if (eq.isAccountingFixedAsset === true) return true;
+  if (eq.isAccountingFixedAsset === false) return false;
+  const o = resolveAccountingOrigin(eq);
+  return o === 'external_internal' || o === 'internal_only';
+}
+
+export function defaultIsAccountingFixedAsset(
+  origin: InventoryAccountingOrigin,
+  isConsignment?: boolean
+): boolean {
+  if (isConsignment) return false;
+  return origin === 'external_internal' || origin === 'internal_only';
+}
+
+export function noInvoiceReasonLabel(id?: string): string {
+  if (!id) return '';
+  return NO_INVOICE_REASON_OPTIONS.find((x) => x.id === id)?.label ?? id;
 }
 
 export function clearConsignmentFields(eq: InventoryEquipment): InventoryEquipment {
@@ -75,6 +132,18 @@ function normalizeConsignmentStatus(raw?: string): InventoryConsignmentStatus {
   if (t.includes('venc') || t === 'expired') return 'expired';
   if (t.includes('pend') || t.includes('return')) return 'pending_return';
   return 'active';
+}
+
+function normalizeAccountingOrigin(raw?: string): InventoryAccountingOrigin | undefined {
+  const t = (raw || '').trim().toLowerCase();
+  if (!t) return undefined;
+  if (t === 'external_internal' || t.includes('extern')) return 'external_internal';
+  if (t === 'internal_only' || (t.includes('intern') && !t.includes('extern'))) return 'internal_only';
+  if (t === 'physical_only' || t.includes('fisic') || t.includes('físic') || t.includes('sin factura')) {
+    return 'physical_only';
+  }
+  if (t === 'pending_accounting' || t.includes('pend')) return 'pending_accounting';
+  return undefined;
 }
 
 function safeParseDate(raw?: string): Date | null {
@@ -173,12 +242,32 @@ function normalizeEquipmentList(
       currentValue: Number(r.currentValue) || 0,
       usefulLifeYears: r.usefulLifeYears != null ? Number(r.usefulLifeYears) : undefined,
       depreciationAnnualPct: r.depreciationAnnualPct != null ? Number(r.depreciationAnnualPct) : undefined,
+      depreciationClassId: r.depreciationClassId?.trim() || undefined,
+      depreciationManualOverride: r.depreciationManualOverride === true,
+      accountingOrigin: normalizeAccountingOrigin(r.accountingOrigin),
+      isAccountingFixedAsset:
+        r.isAccountingFixedAsset === true
+          ? true
+          : r.isAccountingFixedAsset === false
+            ? false
+            : undefined,
+      invoiceNumber: r.invoiceNumber?.trim() || undefined,
+      invoiceDate: r.invoiceDate?.trim() || undefined,
+      externalAfCode: r.externalAfCode?.trim() || undefined,
+      internalAfCode: r.internalAfCode?.trim() || undefined,
+      noInvoiceReason: r.noInvoiceReason?.trim() || undefined,
       nextMaintenanceDate: r.nextMaintenanceDate,
       warrantyUntil: r.warrantyUntil,
       providerId: r.providerId,
       providerName: r.providerName?.trim(),
+      writeOffDate: r.writeOffDate?.trim() || undefined,
+      writeOffReason: r.writeOffReason?.trim() || undefined,
+      writeOffNotes: r.writeOffNotes?.trim() || undefined,
+      writeOffByName: r.writeOffByName?.trim() || undefined,
       isConsignment,
       notes: r.notes?.trim(),
+      createdByName: r.createdByName?.trim(),
+      lastLabelPrintedAt: r.lastLabelPrintedAt,
       createdAt: r.createdAt || t,
       updatedAt: r.updatedAt || t,
     };
@@ -269,10 +358,24 @@ export function computeInventoryKpis(ds: InventoryDataset): InventoryKpis {
   const inMaintStatus = byStatus.maintenance + byStatus.critical;
   const ownedEquipment = ds.equipment.filter((e) => !isEquipmentConsignment(e));
   const consignmentCount = ds.equipment.length - ownedEquipment.length;
-  const totalPurchase = ownedEquipment.reduce((s, e) => s + e.purchaseValue, 0);
+  const afEquipment = ds.equipment.filter((e) => isEquipmentAccountingFixedAsset(e));
+  const totalPurchase = afEquipment.reduce((s, e) => s + e.purchaseValue, 0);
   const totalCurrent = ds.equipment.reduce((s, e) => s + e.currentValue, 0);
   const ownedCurrent = ownedEquipment.reduce((s, e) => s + e.currentValue, 0);
+  const afCurrent = afEquipment.reduce((s, e) => s + e.currentValue, 0);
   const sedes = new Set(ds.equipment.map((e) => e.sede).filter(Boolean));
+
+  let accountingPending = 0;
+  let accountingExternalInternal = 0;
+  let accountingInternalOnly = 0;
+  let accountingPhysicalOnly = 0;
+  for (const e of ds.equipment) {
+    const o = resolveAccountingOrigin(e);
+    if (o === 'pending_accounting') accountingPending += 1;
+    else if (o === 'external_internal') accountingExternalInternal += 1;
+    else if (o === 'internal_only') accountingInternalOnly += 1;
+    else if (o === 'physical_only') accountingPhysicalOnly += 1;
+  }
 
   return {
     total: ds.equipment.length,
@@ -287,10 +390,15 @@ export function computeInventoryKpis(ds: InventoryDataset): InventoryKpis {
     scheduledMaintenance: maintScheduled,
     overdueMaintenance: maintOverdue,
     totalCurrentValue: totalCurrent,
-    totalDepreciation: Math.max(0, totalPurchase - ownedCurrent),
+    totalDepreciation: Math.max(0, totalPurchase - afCurrent),
     sedeCount: sedes.size,
     consignmentCount,
     ownedCurrentValue: ownedCurrent,
+    accountingPending,
+    accountingExternalInternal,
+    accountingInternalOnly,
+    accountingPhysicalOnly,
+    accountingFixedAssetCount: afEquipment.length,
   };
 }
 
@@ -374,6 +482,36 @@ export function buildInventoryAlerts(ds: InventoryDataset): InventoryComputedAle
         title: 'Mantenimiento programado vencido',
         detail: eq ? `${eq.code}: ${m.description.slice(0, 60)}` : m.description.slice(0, 80),
         kind: 'maintenance',
+      });
+    }
+  }
+  const pendingAccounting = ds.equipment.filter(
+    (e) => resolveAccountingOrigin(e) === 'pending_accounting' && e.status !== 'inactive'
+  );
+  if (pendingAccounting.length > 0) {
+    alerts.push({
+      id: 'accounting-pending-summary',
+      severity: 'warning',
+      title: 'Pendientes de contabilidad',
+      detail: `${pendingAccounting.length} equipo(s) sin clasificar o esperando registro contable.`,
+      kind: 'accounting',
+    });
+  }
+  for (const e of ds.equipment) {
+    const o = resolveAccountingOrigin(e);
+    if (
+      (o === 'external_internal' || o === 'internal_only') &&
+      !e.invoiceNumber?.trim() &&
+      e.status !== 'inactive'
+    ) {
+      alerts.push({
+        id: `invoice-missing-${e.id}`,
+        severity: 'warning',
+        equipmentId: e.id,
+        equipmentCode: e.code,
+        title: 'AF sin número de factura',
+        detail: `${e.code} — ${e.name}: complete la factura para conciliar.`,
+        kind: 'accounting',
       });
     }
   }

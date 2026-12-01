@@ -312,6 +312,15 @@ export const MODULE_IDENTITY: Partial<Record<ViewType, ModuleIdentity>> = {
     subtitle: 'Sube tus facturas, acumula y recibe tu reconocimiento.',
     icon: HandCoins,
   }),
+  prestamos: id({
+    ambientA: GF_PALETTE.emerald,
+    ambientB: GF_PALETTE.cyan,
+    accent: '#84cc16',
+    accentGlow: 'rgba(132, 204, 22, 0.4)',
+    title: 'Préstamos',
+    subtitle: 'Créditos, cronograma de cuotas y seguimiento de pagos.',
+    icon: Landmark,
+  }),
   nominaDescuentos: id({
     ambientA: GF_PALETTE.indigo,
     ambientB: GF_PALETTE.cyan,

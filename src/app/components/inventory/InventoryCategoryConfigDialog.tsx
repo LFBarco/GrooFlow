@@ -1,13 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Settings2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import type { ChartOfAccountEntry } from '../../types';
 import type { InventoryCategoryDef, InventoryDataset, InventoryEquipmentKind } from '../../types/inventory';
+import {
+  CHART_OPERATIVE_LEVEL,
+  chartSelectOptionsWithOrphanExpenseClasses,
+} from '../../utils/chartOfAccountsHelpers';
 import {
   newCategoryDraft,
   normalizeCategoryConfig,
 } from '../../utils/inventoryCategoryConfig';
 import { describeCodePattern } from '../../utils/inventoryCodeGenerator';
+import { PERU_DEPRECIATION_TABLE } from '../../utils/inventoryDepreciationPeru';
 import {
   Dialog,
   DialogContent,
@@ -32,22 +38,77 @@ type InventoryCategoryConfigDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   dataset: InventoryDataset;
-  onSave: (next: InventoryDataset) => Promise<boolean>;
+  chartOfAccounts?: ChartOfAccountEntry[];
+  onSave: (next: InventoryDataset, successMessage?: string) => Promise<boolean>;
 };
+
+function CategoryAccountSelector({
+  chartOfAccounts,
+  value,
+  classPrefix,
+  placeholder,
+  onChange,
+}: {
+  chartOfAccounts: ChartOfAccountEntry[];
+  value?: string;
+  classPrefix: '33' | '39' | '68';
+  placeholder: string;
+  onChange: (next?: string) => void;
+}) {
+  if (chartOfAccounts.length === 0) {
+    return (
+      <Input
+        value={value || ''}
+        placeholder={placeholder}
+        className="font-mono text-xs w-[130px]"
+        onChange={(e) => onChange(e.target.value.trim() || undefined)}
+      />
+    );
+  }
+  const options = chartSelectOptionsWithOrphanExpenseClasses(chartOfAccounts, value, {
+    useLevel: CHART_OPERATIVE_LEVEL,
+    classPrefixes: [classPrefix],
+  });
+  return (
+    <Select
+      value={value || '__none__'}
+      onValueChange={(v) => onChange(v === '__none__' ? undefined : v)}
+    >
+      <SelectTrigger className="w-[175px] text-xs">
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__none__">— Sin asignar —</SelectItem>
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 export function InventoryCategoryConfigDialog({
   open,
   onOpenChange,
   dataset,
+  chartOfAccounts = [],
   onSave,
 }: InventoryCategoryConfigDialogProps) {
   const [rows, setRows] = useState<InventoryCategoryDef[]>(() =>
     normalizeCategoryConfig(dataset.categoryConfig)
   );
+  const [saving, setSaving] = useState(false);
 
-  const resetFromDataset = () => {
-    setRows(normalizeCategoryConfig(dataset.categoryConfig));
-  };
+  // Sincronizar al abrir el modal (tras hidratación F5 o guardado previo),
+  // sin pisar lo que el usuario edita si llega un refresco en segundo plano.
+  useEffect(() => {
+    if (open) {
+      setRows(normalizeCategoryConfig(dataset.categoryConfig));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const addRow = () => {
     setRows((prev) => [...prev, newCategoryDraft('medical')]);
@@ -83,6 +144,9 @@ export function InventoryCategoryConfigDialog({
           label,
           codePrefix,
           sortOrder: i,
+          fixedAssetAccount: r.fixedAssetAccount?.trim() || undefined,
+          accumulatedDepreciationAccount: r.accumulatedDepreciationAccount?.trim() || undefined,
+          depreciationExpenseAccount: r.depreciationExpenseAccount?.trim() || undefined,
         };
       })
       .filter(Boolean) as InventoryCategoryDef[];
@@ -107,36 +171,47 @@ export function InventoryCategoryConfigDialog({
       ...dataset,
       categoryConfig: clean,
     };
-    const ok = await onSave(next);
-    if (ok) onOpenChange(false);
+    setSaving(true);
+    try {
+      const ok = await onSave(next, 'Categorías guardadas en la nube.');
+      if (ok) onOpenChange(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => {
-        if (!o) resetFromDataset();
+        if (saving) return;
         onOpenChange(o);
       }}
     >
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-6xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Settings2 className="h-5 w-5" />
             Configuración de categorías
           </DialogTitle>
           <DialogDescription>
-            Define categorías y prefijos para el generador automático de códigos. Ejemplo:{' '}
+            Prefijos de código, clasificación SUNAT y cuentas contables PCGE Nivel {CHART_OPERATIVE_LEVEL}{' '}
+            (33 Activo Fijo, 39 Depreciación Acumulada, 68 Gasto por Depreciación). Ejemplo:{' '}
             {describeCodePattern('IMG')}
           </DialogDescription>
         </DialogHeader>
 
+        <div className="overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Nombre</TableHead>
-              <TableHead>Prefijo código</TableHead>
+              <TableHead>Prefijo</TableHead>
               <TableHead>Tipo</TableHead>
+              <TableHead>Clase SUNAT</TableHead>
+              <TableHead>Cuenta AF (33)</TableHead>
+              <TableHead>Dep. Acum. (39)</TableHead>
+              <TableHead>Gasto Dep. (68)</TableHead>
               <TableHead>Activa</TableHead>
               <TableHead />
             </TableRow>
@@ -148,6 +223,7 @@ export function InventoryCategoryConfigDialog({
                   <Input
                     value={row.label}
                     placeholder="Ej. Consultorio"
+                    className="min-w-[120px]"
                     onChange={(e) => updateRow(row.id, { label: e.target.value })}
                   />
                 </TableCell>
@@ -155,7 +231,7 @@ export function InventoryCategoryConfigDialog({
                   <Input
                     value={row.codePrefix}
                     placeholder="CONS"
-                    className="font-mono uppercase"
+                    className="font-mono uppercase w-[80px]"
                     maxLength={6}
                     onChange={(e) =>
                       updateRow(row.id, {
@@ -171,7 +247,7 @@ export function InventoryCategoryConfigDialog({
                       updateRow(row.id, { kind: v as InventoryEquipmentKind })
                     }
                   >
-                    <SelectTrigger className="w-[120px]">
+                    <SelectTrigger className="w-[105px]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -179,6 +255,51 @@ export function InventoryCategoryConfigDialog({
                       <SelectItem value="operational">Operativo</SelectItem>
                     </SelectContent>
                   </Select>
+                </TableCell>
+                <TableCell>
+                  <Select
+                    value={row.depreciationClassId || 'maq_equipo'}
+                    onValueChange={(v) => updateRow(row.id, { depreciationClassId: v })}
+                  >
+                    <SelectTrigger className="w-[155px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PERU_DEPRECIATION_TABLE.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.annualPct}% · {c.label.slice(0, 28)}
+                          {c.label.length > 28 ? '…' : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </TableCell>
+                <TableCell>
+                  <CategoryAccountSelector
+                    chartOfAccounts={chartOfAccounts}
+                    value={row.fixedAssetAccount}
+                    classPrefix="33"
+                    placeholder="Cuenta 33 (N5)"
+                    onChange={(v) => updateRow(row.id, { fixedAssetAccount: v })}
+                  />
+                </TableCell>
+                <TableCell>
+                  <CategoryAccountSelector
+                    chartOfAccounts={chartOfAccounts}
+                    value={row.accumulatedDepreciationAccount}
+                    classPrefix="39"
+                    placeholder="Cuenta 39 (N5)"
+                    onChange={(v) => updateRow(row.id, { accumulatedDepreciationAccount: v })}
+                  />
+                </TableCell>
+                <TableCell>
+                  <CategoryAccountSelector
+                    chartOfAccounts={chartOfAccounts}
+                    value={row.depreciationExpenseAccount}
+                    classPrefix="68"
+                    placeholder="Cuenta 68 (N5)"
+                    onChange={(v) => updateRow(row.id, { depreciationExpenseAccount: v })}
+                  />
                 </TableCell>
                 <TableCell>
                   <Switch
@@ -201,6 +322,7 @@ export function InventoryCategoryConfigDialog({
             ))}
           </TableBody>
         </Table>
+        </div>
 
         <Button type="button" variant="outline" size="sm" onClick={addRow}>
           <Plus className="h-4 w-4 mr-1" />
@@ -215,8 +337,12 @@ export function InventoryCategoryConfigDialog({
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button onClick={() => void handleSave()}>Guardar categorías</Button>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
+            Cancelar
+          </Button>
+          <Button disabled={saving} onClick={() => void handleSave()}>
+            {saving ? 'Guardando…' : 'Guardar categorías'}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

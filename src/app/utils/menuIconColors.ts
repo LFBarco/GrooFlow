@@ -43,6 +43,7 @@ const SEED_BY_MODULO: Record<string, string> = {
   'Descuentos Clínica': 'text-teal-400 group-hover/btn:text-teal-300',
   Postgrados: 'text-violet-400 group-hover/btn:text-violet-300',
   Extornos: 'text-rose-400 group-hover/btn:text-rose-300',
+  Préstamos: 'text-lime-400 group-hover/btn:text-lime-300',
   'Descuentos Nómina': 'text-amber-400 group-hover/btn:text-amber-300',
   'Banco de Firmas': 'text-sky-400 group-hover/btn:text-sky-300',
   'Directorio Telefónico': 'text-sky-400 group-hover/btn:text-sky-300',

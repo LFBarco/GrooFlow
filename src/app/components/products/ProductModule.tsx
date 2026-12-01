@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -110,6 +110,27 @@ export function ProductModule({
   const catalog = useMemo(() => getProductCatalog(systemSettings), [systemSettings]);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogDraft, setCatalogDraft] = useState(catalog);
+  const [catalogDraftText, setCatalogDraftText] = useState<Record<keyof typeof catalog, string>>(() => ({
+    lines: catalog.lines.join(', '),
+    categories: catalog.categories.join(', '),
+    subcategories: catalog.subcategories.join(', '),
+    units: catalog.units.join(', '),
+    presentations: catalog.presentations.join(', '),
+  }));
+
+  useEffect(() => {
+    if (catalogOpen) {
+      setCatalogDraft(catalog);
+      setCatalogDraftText({
+        lines: catalog.lines.join(', '),
+        categories: catalog.categories.join(', '),
+        subcategories: catalog.subcategories.join(', '),
+        units: catalog.units.join(', '),
+        presentations: catalog.presentations.join(', '),
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogOpen]);
   const [searchTerm, setSearchTerm] = useState('');
   const [providerFilter, setProviderFilter] = useState('all');
   const [lineFilter, setLineFilter] = useState('all');
@@ -569,13 +590,7 @@ export function ProductModule({
           </div>
         </div>
       </div>
-      <Dialog
-        open={catalogOpen}
-        onOpenChange={(o) => {
-          setCatalogOpen(o);
-          if (o) setCatalogDraft(catalog);
-        }}
-      >
+      <Dialog open={catalogOpen} onOpenChange={setCatalogOpen}>
         <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Catálogo de productos</DialogTitle>
@@ -593,9 +608,11 @@ export function ProductModule({
             <div key={key} className="space-y-1">
               <Label>{label}</Label>
               <Input
-                defaultValue={catalogDraft[key].join(', ')}
-                onBlur={(e) => {
-                  const items = e.target.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+                value={catalogDraftText[key]}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCatalogDraftText((prev) => ({ ...prev, [key]: val }));
+                  const items = val.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
                   setCatalogDraft((prev) => ({ ...prev, [key]: items }));
                 }}
               />

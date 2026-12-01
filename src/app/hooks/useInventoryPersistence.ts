@@ -142,16 +142,28 @@ export function useInventoryPersistence(options: UseInventoryPersistenceOptions)
 
 
   const skipExplicitAutosaveRef = useRef(false);
-
-
+  const lastSyncedSigRef = useRef<string | null>(null);
 
   useEffect(() => {
-
-    if (!isDataLoaded || !hydratedRef.current || !canPersist) return;
-
+    if (!isDataLoaded) {
+      lastSyncedSigRef.current = null;
+      return;
+    }
+    if (!hydratedRef.current || !canPersist) return;
     if (skipExplicitAutosaveRef.current) return;
 
-
+    let sig = '';
+    try {
+      sig = JSON.stringify(inventoryDataset);
+    } catch {
+      sig = String(Date.now());
+    }
+    if (lastSyncedSigRef.current === null) {
+      lastSyncedSigRef.current = sig;
+      return;
+    }
+    if (lastSyncedSigRef.current === sig) return;
+    lastSyncedSigRef.current = sig;
 
     latestRef.current = inventoryDataset;
 
@@ -236,23 +248,17 @@ export function useInventoryPersistence(options: UseInventoryPersistenceOptions)
 
 
       let clean: InventoryDataset;
-
+      let cleanSig = '';
       try {
-
-        clean = JSON.parse(JSON.stringify(next)) as InventoryDataset;
-
+        cleanSig = JSON.stringify(next);
+        clean = JSON.parse(cleanSig) as InventoryDataset;
       } catch (e) {
-
         console.warn('[GrooFlow] inventory serialize:', e);
-
         toast.error('No se pudo preparar el inventario para guardar.');
-
         return false;
-
       }
 
-
-
+      lastSyncedSigRef.current = cleanSig;
       skipExplicitAutosaveRef.current = true;
 
       skipHydrateRef.current = true;

@@ -1,4 +1,4 @@
-import { getGrooflowApiBase } from '../services/repository/apiBase';
+import { getGrooflowApiBase, getGrooflowToken } from '../services/repository/apiBase';
 
 export interface SunatRucInfo {
   ruc: string;
@@ -79,8 +79,17 @@ export async function fetchSunatRucData(rucInput: string): Promise<SunatRucInfo 
   // 1. Backend Proxy
   try {
     const apiBase = getGrooflowApiBase();
+    const token = getGrooflowToken();
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'X-Groomers-Client': 'grooflow',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+      headers['X-Authorization'] = `Bearer ${token}`;
+    }
     const res = await fetch(`${apiBase}/proxy/sunat/ruc?numero=${digits}`, {
-      headers: { Accept: 'application/json' },
+      headers,
       signal: AbortSignal.timeout(6000),
     });
     if (res.ok) {

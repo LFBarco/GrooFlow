@@ -3,7 +3,9 @@ import {
   formatBukEntradaDisplay,
   formatBukSalidaDisplay,
   hasBukEntradaMarcada,
+  hasBukSalidaMarcada,
   hasBukSalidaMarcadaOnDate,
+  inferBukNightShift,
   resolveBukEntryPunctuality,
 } from './asistenciaData';
 import { filterBukRecordsForSedeDate, getSedeProfile } from './asistenciaStaff';
@@ -179,8 +181,9 @@ export function buildBukDashboardSummary(input: {
   const rows: BukDashboardRow[] = filtered
     .map((r) => {
       const arrived = hasBukEntradaMarcada(r);
-      const leftSameDay = hasBukSalidaMarcadaOnDate(r, input.date);
-      const isDayShift = r.turno_noche !== true;
+      const leftSameDay =
+        hasBukSalidaMarcadaOnDate(r, input.date) || hasBukSalidaMarcada(r);
+      const isDayShift = !inferBukNightShift(r);
       const ctrlitArea = (r.area || '').trim();
       const ctrlitEsp = (r.especialidad || '').trim();
       const pe = lookupBukPeOrgByRut(input.orgByRut, r.rut_trabajador);

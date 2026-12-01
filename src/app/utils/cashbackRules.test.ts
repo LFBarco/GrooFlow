@@ -53,6 +53,13 @@ describe('parseSunatQr', () => {
     expect(parseSunatQr('123|01|F001|1|1|2')).toBeNull();
   });
 
+  it('extrae el payload pipe desde una URL con query', () => {
+    const payload = '20100070970|01|F001|00012345|7.63|50.00|2026-09-28|6|20601234567';
+    const qr = parseSunatQr(`https://example.com/consulta?data=${encodeURIComponent(payload)}`);
+    expect(qr?.serie).toBe('F001');
+    expect(qr?.numero).toBe('12345');
+  });
+
   it('completa el borrador con base calculada', () => {
     const qr = parseSunatQr('20100070970|01|F001|12|18.00|118.00|2026-09-28|6|20601234567')!;
     const draft = applyQrToDraft(emptyCashbackDraft(settings), qr, 'raw');

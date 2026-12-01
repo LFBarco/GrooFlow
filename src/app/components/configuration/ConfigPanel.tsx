@@ -1138,7 +1138,8 @@ export function ConfigPanel({
                     Catálogo comercial — Categorías y áreas
                   </CardTitle>
                   <CardDescription>
-                    Listas usadas en <strong>Proveedores</strong>, <strong>Caja chica</strong> (motivo y área solicitante) y formularios relacionados. Agregar, editar nombre o eliminar (con reasignación automática en datos).
+                    <strong>Categorías</strong> = rubro del proveedor y motivos de caja chica.{' '}
+                    <strong>Áreas</strong> = área sugerida del proveedor y área solicitante al registrar el gasto (no definen la cuenta).
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1807,7 +1808,7 @@ export function ConfigPanel({
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <p className="text-sm text-muted-foreground">
-                    Los datos se sincronizan con la nube (Supabase). Para exportar transacciones o reportes, utiliza las opciones de <strong>Exportar</strong> en Flujo de Caja, Transacciones y Reportes.
+                    Los datos se guardan en tiempo real en la base de datos MySQL con versionado automático de cambios críticos (últimas 15 versiones por módulo) y respaldo diario programado. Para exportar transacciones o reportes, utiliza las opciones de <strong>Exportar</strong> en Flujo de Caja, Transacciones, Inventario y Reportes.
                   </p>
                 </CardContent>
               </Card>

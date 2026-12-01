@@ -8,6 +8,16 @@ export type FleetFuelType = 'gasoline' | 'diesel' | 'cng' | 'electric' | 'hybrid
 
 export type FleetMaintenanceKind = 'preventive' | 'corrective';
 
+/** Adjunto de documentación del vehículo (SOAT, póliza, etc.). */
+export interface FleetVehicleDocument {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  /** Data URL (base64); limitar tamaño en UI */
+  dataUrl: string;
+  uploadedAt: string;
+}
+
 export interface FleetVehicle {
   id: string;
   plate: string;
@@ -33,6 +43,10 @@ export interface FleetVehicle {
   /** SOAT / póliza (fecha ISO yyyy-MM-dd) */
   insuranceDue?: string;
   insuranceCompany?: string;
+  /** Documento SOAT (foto o PDF) adjunto al vehículo. */
+  soatDocument?: FleetVehicleDocument;
+  /** Póliza de seguro vehicular (foto o PDF). */
+  insurancePolicyDocument?: FleetVehicleDocument;
   /** Contrato hasta (ISO fecha) opcional */
   registrationDue?: string;
   /** Última inspección checklist — % cumplimiento */
@@ -115,14 +129,7 @@ export interface FleetChecklistSection {
   items: FleetChecklistItemDef[];
 }
 
-export interface FleetInspectionAttachment {
-  id: string;
-  fileName: string;
-  mimeType: string;
-  /** Data URL (base64); limitar tamaño en UI */
-  dataUrl: string;
-  uploadedAt: string;
-}
+export type FleetInspectionAttachment = FleetVehicleDocument;
 
 export interface FleetInspectionRecord {
   id: string;

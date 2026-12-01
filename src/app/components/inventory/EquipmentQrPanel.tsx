@@ -24,6 +24,7 @@ type EquipmentQrPanelProps = {
   variant?: 'default' | 'compact';
   /** Equipo aún no guardado: la etiqueta impresa podría cambiar de código. */
   isUnsaved?: boolean;
+  onPrinted?: (equipmentId: string) => void;
 };
 
 const SYMBOLOGY_OPTIONS: { id: LabelSymbology; label: string }[] = [
@@ -37,6 +38,7 @@ export function EquipmentQrPanel({
   visible = true,
   variant = 'default',
   isUnsaved = false,
+  onPrinted,
 }: EquipmentQrPanelProps) {
   const qrRef = useRef<HTMLCanvasElement>(null);
   const barRef = useRef<HTMLCanvasElement>(null);
@@ -62,15 +64,23 @@ export function EquipmentQrPanel({
       el.getContext('2d')?.clearRect(0, 0, el.width, el.height);
       return;
     }
-    void QRCode.toCanvas(el, buildInventoryQrPayload(equipment), {
-      width: qrSize,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#0f172a', light: '#ffffff' },
-    }).catch(() => {
+    const compact = opts.sizeId === '50x25' || opts.sizeId === 'tape24';
+    void QRCode.toCanvas(
+      el,
+      buildInventoryQrPayload(
+        equipment,
+        compact ? { includePrinted: false } : { includePrinted: true }
+      ),
+      {
+        width: qrSize,
+        margin: 2,
+        errorCorrectionLevel: compact ? 'L' : 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      }
+    ).catch(() => {
       el.getContext('2d')?.clearRect(0, 0, el.width, el.height);
     });
-  }, [code, equipment, visible, qrSize, showQr]);
+  }, [code, equipment, visible, qrSize, showQr, opts.sizeId]);
 
   useEffect(() => {
     const el = barRef.current;
@@ -104,8 +114,14 @@ export function EquipmentQrPanel({
     setPrinting(true);
     try {
       await printInventoryLabels([equipment], opts);
+      onPrinted?.(equipment.id);
+      toast.success('Vista previa abierta', {
+        description: 'Configure papel 50×25 mm en la térmica · márgenes Ninguno · 100 % · luego «Imprimir etiqueta».',
+      });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'No se pudo imprimir la etiqueta.');
+      toast.error(e instanceof Error ? e.message : 'No se pudo imprimir la etiqueta.', {
+        description: 'Permita ventanas emergentes si el navegador las bloqueó.',
+      });
     } finally {
       setPrinting(false);
     }

@@ -51,6 +51,15 @@ export function exportTurnosWeekExcel(input: {
   );
 }
 
+function escHtml(raw: string): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function printTurnosWeek(input: {
   settings: TurnosSettings;
   roster: TurnosRosterEntry[];
@@ -67,18 +76,18 @@ export function printTurnosWeek(input: {
       const cells = dateKeys
         .map((dk) => {
           const label = shiftLabel(input.settings, staff, dk, input.workSede) || '·';
-          return `<td>${label}</td>`;
+          return `<td>${escHtml(label)}</td>`;
         })
         .join('');
       return `<tr>
-        <td class="name">${staff.fullName}<br/><small>${staff.roleLabel}${staff.workArea ? ` · ${staff.workArea}` : ''}</small></td>
+        <td class="name">${escHtml(staff.fullName)}<br/><small>${escHtml(staff.roleLabel)}${staff.workArea ? ` · ${escHtml(staff.workArea)}` : ''}</small></td>
         ${cells}
       </tr>`;
     })
     .join('');
 
   const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><title>${title}</title>
+<html><head><meta charset="utf-8"/><title>${escHtml(title)}</title>
 <style>
   @page { size: landscape; margin: 12mm; }
   body { font-family: system-ui, sans-serif; font-size: 11px; color: #111; }
@@ -91,10 +100,10 @@ export function printTurnosWeek(input: {
   tr:nth-child(even) td { background: #fafafa; }
 </style></head>
 <body>
-  <h1>${title}</h1>
-  <p>Generado ${format(new Date(), "d MMM yyyy HH:mm", { locale: es })} · GrooFlow</p>
+  <h1>${escHtml(title)}</h1>
+  <p>Generado ${escHtml(format(new Date(), "d MMM yyyy HH:mm", { locale: es }))} · GrooFlow</p>
   <table>
-    <thead><tr><th>Personal</th>${dayHeaders.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
+    <thead><tr><th>Personal</th>${dayHeaders.map((h) => `<th>${escHtml(h)}</th>`).join('')}</tr></thead>
     <tbody>${rowsHtml}</tbody>
   </table>
 </body></html>`;
@@ -113,7 +122,7 @@ export function printTurnosDay(input: {
   const rowsHtml = input.roster
     .map((staff) => {
       const label = shiftLabel(input.settings, staff, dateKey, input.workSede) || 'Sin turno';
-      return `<tr><td class="name">${staff.fullName}</td><td>${staff.roleLabel}</td><td>${label}</td></tr>`;
+      return `<tr><td class="name">${escHtml(staff.fullName)}</td><td>${escHtml(staff.roleLabel)}</td><td>${escHtml(label)}</td></tr>`;
     })
     .join('');
 
@@ -127,8 +136,8 @@ export function printTurnosDay(input: {
   th { background: #f1f5f9; }
 </style></head>
 <body>
-  <h1>${title}</h1>
-  <p>${input.workSede} · GrooFlow</p>
+  <h1>${escHtml(title)}</h1>
+  <p>${escHtml(input.workSede)} · GrooFlow</p>
   <table>
     <thead><tr><th>Personal</th><th>Cargo</th><th>Turno</th></tr></thead>
     <tbody>${rowsHtml}</tbody>

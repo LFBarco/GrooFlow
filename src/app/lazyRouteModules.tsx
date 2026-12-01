@@ -131,6 +131,7 @@ const loadDescuentosClinicaModule = named(
 );
 const loadPostgradosModule = named(() => import('./components/postgrados/PostgradosModule'), 'PostgradosModule');
 const loadExtornosModule = named(() => import('./components/extornos/ExtornosModule'), 'ExtornosModule');
+const loadPrestamosModule = named(() => import('./components/prestamos/PrestamosModule'), 'PrestamosModule');
 const loadNominaDescuentosModule = named(
   () => import('./components/nomina/NominaDescuentosModule'),
   'NominaDescuentosModule'
@@ -186,6 +187,7 @@ export const CashbackModule = lazy(loadCashbackModule);
 export const DescuentosClinicaModule = lazy(loadDescuentosClinicaModule);
 export const PostgradosModule = lazy(loadPostgradosModule);
 export const ExtornosModule = lazy(loadExtornosModule);
+export const PrestamosModule = lazy(loadPrestamosModule);
 export const NominaDescuentosModule = lazy(loadNominaDescuentosModule);
 export const BancoFirmasModule = lazy(loadBancoFirmasModule);
 export const TelefonosModule = lazy(loadTelefonosModule);
@@ -228,6 +230,7 @@ const VIEW_LOADERS: Record<ViewType, Array<() => Promise<unknown>>> = {
   descuentosClinica: [loadDescuentosClinicaModule],
   postgrados: [loadPostgradosModule],
   extornos: [loadExtornosModule],
+  prestamos: [loadPrestamosModule],
   nominaDescuentos: [loadNominaDescuentosModule],
   bancoFirmas: [loadBancoFirmasModule],
   telefonos: [loadTelefonosModule],

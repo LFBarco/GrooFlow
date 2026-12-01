@@ -20,6 +20,10 @@ type InventoryQrScannerDialogProps = {
   title?: string;
   description?: string;
   placeholder?: string;
+  /** Inventario suele ir en mayúsculas; facturas SUNAT deben conservar el texto del QR. */
+  preserveCase?: boolean;
+  /** Evita abrir el teclado en móvil mientras se usa la cámara (recomendado para facturas). */
+  autofocusManual?: boolean;
 };
 
 export function InventoryQrScannerDialog({
@@ -29,6 +33,8 @@ export function InventoryQrScannerDialog({
   title = 'Escanear código de equipo',
   description = 'Apunta la cámara al QR o código de barras. Con un lector USB, escanea directamente sobre el campo de abajo.',
   placeholder = 'Ej. ANE-SJL-002',
+  preserveCase = false,
+  autofocusManual = true,
 }: InventoryQrScannerDialogProps) {
   const rawId = useId();
   const regionId = `qr-region-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -64,6 +70,7 @@ export function InventoryQrScannerDialog({
 
   useEffect(() => {
     let cancelled = false;
+    let startTimer: ReturnType<typeof setTimeout> | undefined;
 
     if (!open) {
       handledRef.current = false;
@@ -78,18 +85,18 @@ export function InventoryQrScannerDialog({
     setStarting(true);
 
     const startScanner = async () => {
-      // Esperar a que el elemento contenedor exista en el DOM (hasta 15 reintentos x 40ms)
+      // Esperar animación del Dialog + que el contenedor tenga tamaño real (diálogos anidados).
       let el: HTMLElement | null = null;
-      for (let i = 0; i < 15; i++) {
+      for (let i = 0; i < 40; i++) {
         el = document.getElementById(regionId);
-        if (el) break;
-        await new Promise((r) => setTimeout(r, 40));
+        if (el && el.clientWidth > 40 && el.clientHeight > 40) break;
+        await new Promise((r) => setTimeout(r, 50));
       }
 
       if (cancelled) return;
 
-      if (!el) {
-        setCameraError('No se pudo inicializar el visor de la cámara. Puedes escribir el código manual abajo.');
+      if (!el || el.clientWidth < 40) {
+        setCameraError('No se pudo inicializar el visor de la cámara. Puedes pegar el texto del QR abajo.');
         setStarting(false);
         return;
       }
@@ -107,30 +114,43 @@ export function InventoryQrScannerDialog({
         });
         scannerRef.current = scanner;
 
-        const cameras = await Html5Qrcode.getCameras().catch(() => []);
-        if (cancelled) return;
+        const config = {
+          fps: 12,
+          qrbox: (w: number, h: number) => ({
+            width: Math.max(180, Math.floor(Math.min(w * 0.88, 360))),
+            height: Math.max(180, Math.floor(Math.min(h * 0.72, 280))),
+          }),
+          aspectRatio: 1.333,
+        };
 
-        if (!cameras || cameras.length === 0) {
-          setCameraError('No se detectó cámara activa o falta permiso en el navegador. Puedes ingresar el código manual abajo.');
-          setStarting(false);
-          return;
+        // facingMode es más fiable en móviles que elegir por id de cámara.
+        try {
+          await scanner.start(
+            { facingMode: 'environment' },
+            config,
+            (text) => handleDecoded(text),
+            () => undefined
+          );
+        } catch {
+          if (cancelled) return;
+          const cameras = await Html5Qrcode.getCameras().catch(() => []);
+          if (cancelled) return;
+          if (!cameras || cameras.length === 0) {
+            setCameraError(
+              'No se detectó cámara o falta permiso en el navegador. Puedes pegar el texto del QR abajo.'
+            );
+            setStarting(false);
+            return;
+          }
+          const rear = cameras.find((c) => /back|rear|environment/i.test(c.label));
+          const cameraId = rear?.id ?? cameras[cameras.length - 1].id;
+          await scanner.start(
+            cameraId,
+            config,
+            (text) => handleDecoded(text),
+            () => undefined
+          );
         }
-
-        const rear = cameras.find((c) => /back|rear|environment/i.test(c.label));
-        const cameraId = rear?.id ?? cameras[cameras.length - 1].id;
-
-        await scanner.start(
-          cameraId,
-          {
-            fps: 10,
-            qrbox: (w, h) => ({
-              width: Math.max(160, Math.floor(Math.min(w * 0.9, 340))),
-              height: Math.max(120, Math.floor(Math.min(h * 0.7, 220))),
-            }),
-          },
-          (text) => handleDecoded(text),
-          () => undefined
-        );
       } catch (err: unknown) {
         if (!cancelled) {
           const msg =
@@ -138,7 +158,7 @@ export function InventoryQrScannerDialog({
               ? err
               : err instanceof Error
                 ? err.message
-                : 'No se pudo acceder a la cámara. Usa el código manual abajo.';
+                : 'No se pudo acceder a la cámara. Usa el texto del QR abajo.';
           setCameraError(msg);
         }
       } finally {
@@ -148,10 +168,14 @@ export function InventoryQrScannerDialog({
       }
     };
 
-    void startScanner();
+    // Dar tiempo a que el Dialog termine de montarse (sobre todo anidado en Cashback).
+    startTimer = setTimeout(() => {
+      void startScanner();
+    }, 320);
 
     return () => {
       cancelled = true;
+      if (startTimer) clearTimeout(startTimer);
       void stopScanner();
     };
   }, [open, regionId, handleDecoded, stopScanner]);
@@ -166,30 +190,28 @@ export function InventoryQrScannerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="z-[70] max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Camera className="h-5 w-5 text-sky-500" />
             {title}
           </DialogTitle>
-          <DialogDescription>
-            {description}
-          </DialogDescription>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 pt-2">
           <div
             id={regionId}
-            className="overflow-hidden rounded-xl border border-sky-500/20 bg-muted/30 min-h-[260px] flex items-center justify-center [&_video]:rounded-lg [&_video]:w-full"
+            className="flex min-h-[280px] items-center justify-center overflow-hidden rounded-xl border border-sky-500/20 bg-muted/30 [&_video]:h-auto [&_video]:w-full [&_video]:rounded-lg"
           />
 
           {starting && (
-            <p className="text-sm text-sky-400 text-center animate-pulse">Iniciando cámara…</p>
+            <p className="animate-pulse text-center text-sm text-sky-400">Iniciando cámara…</p>
           )}
 
           {cameraError && (
-            <div className="text-xs text-amber-600 dark:text-amber-300 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 mt-0.5" />
+            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-600 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
               <span>{cameraError}</span>
             </div>
           )}
@@ -197,19 +219,26 @@ export function InventoryQrScannerDialog({
           <div className="space-y-2 pt-1">
             <Label className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <Keyboard className="h-3.5 w-3.5" />
-              Ingreso Manual de Código
+              Pegar / ingreso manual del QR
             </Label>
             <div className="flex gap-2">
               <Input
-                autoFocus
+                autoFocus={autofocusManual}
                 placeholder={placeholder}
                 value={manualCode}
-                onChange={(e) => setManualCode(e.target.value.toUpperCase())}
+                onChange={(e) =>
+                  setManualCode(preserveCase ? e.target.value : e.target.value.toUpperCase())
+                }
                 onKeyDown={(e) => e.key === 'Enter' && submitManual()}
-                className="font-mono text-sm bg-background border-border"
+                className="bg-background border-border font-mono text-sm"
               />
-              <Button type="button" variant="default" className="bg-sky-600 hover:bg-sky-500 text-white" onClick={submitManual}>
-                Buscar
+              <Button
+                type="button"
+                variant="default"
+                className="bg-sky-600 text-white hover:bg-sky-500"
+                onClick={submitManual}
+              >
+                Usar
               </Button>
             </div>
           </div>
