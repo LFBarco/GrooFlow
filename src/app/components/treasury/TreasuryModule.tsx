@@ -20,6 +20,8 @@ import { es } from 'date-fns/locale';
 import { toast } from 'sonner';
 import { formatCurrencyEs } from '../../utils/numberFormat';
 import type { Provider } from '../../types';
+import type { ConfigStructure } from '../../data/initialData';
+import { convertToPen } from '../../utils/tripleLayerCashFlow';
 
 interface TreasuryModuleProps {
   pendingFeeReceipts?: Array<{
@@ -33,6 +35,8 @@ interface TreasuryModuleProps {
     paymentRequestedAt?: Date;
   }>;
   onMarkReceiptPaid?: (receiptId: string, paymentDate: Date) => void;
+  /** Callback al aprobar/pagar obligaciones: permite crear las transacciones reales y alimentar Centros de Costos / P&L. */
+  onInvoicesPaid?: (paidInvoices: Invoice[], paymentDate: Date) => void;
   // Persistent state props
   treasuryInvoices?: Invoice[];
   onUpdateTreasuryInvoices?: (invoices: Invoice[]) => void;
@@ -45,6 +49,9 @@ interface TreasuryModuleProps {
   subscriptions?: Subscription[];
   onUpdateSubscriptions?: (subscriptions: Subscription[]) => void;
   providers?: Provider[];
+  config?: ConfigStructure;
+  sedesCatalog?: string[];
+  exchangeRateUsdToPen?: number;
   sedeCount?: number;
   userInitials?: string;
 }
@@ -52,6 +59,7 @@ interface TreasuryModuleProps {
 export const TreasuryModule: React.FC<TreasuryModuleProps> = ({ 
   pendingFeeReceipts = [], 
   onMarkReceiptPaid,
+  onInvoicesPaid,
   treasuryInvoices: externalInvoices,
   onUpdateTreasuryInvoices,
   bankBalance: externalBankBalance,
@@ -63,6 +71,9 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
   subscriptions: externalSubscriptions,
   onUpdateSubscriptions,
   providers,
+  config,
+  sedesCatalog,
+  exchangeRateUsdToPen,
   sedeCount = 1,
   userInitials = 'US',
 }) => {
@@ -157,7 +168,10 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
     }).filter(Boolean) as Invoice[];
     
     const allApproved = [...approved, ...approvedFees];
-    const totalPaid = allApproved.reduce((sum, inv) => sum + inv.amount, 0);
+    const totalPaid = allApproved.reduce(
+      (sum, inv) => sum + convertToPen(inv.amount, inv.currency, inv.exchangeRate, exchangeRateUsdToPen),
+      0
+    );
     setBankBalance(prev => prev - totalPaid);
     
     const paidInvoices = [...approved.map(inv => ({ ...inv, status: 'paid' as const })), ...approvedFees];
@@ -171,6 +185,10 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
         onMarkReceiptPaid(id.replace('rxh-', ''), now);
       }
     });
+
+    if (paidInvoices.length > 0) {
+      onInvoicesPaid?.(paidInvoices, now);
+    }
 
     toast.success(`${allApproved.length} pago(s) aprobado(s) — ${formatCurrencyEs(totalPaid)} debitados`, {
       description: feeIds.length > 0 ? `Incluye ${feeIds.length} recibo(s) de honorarios` : undefined
@@ -289,6 +307,12 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
                 ]}
                 onSchedulePayment={handleSchedulePayment}
                 onApprovePayment={handleApprovePayment}
+                onUpdateInvoice={(updated) => {
+                  setInvoices((prev) => prev.map((inv) => (inv.id === updated.id ? updated : inv)));
+                }}
+                config={config}
+                sedesCatalog={sedesCatalog}
+                exchangeRateUsdToPen={exchangeRateUsdToPen}
                 bankBalance={bankBalance}
               />
             )}
@@ -299,6 +323,9 @@ export const TreasuryModule: React.FC<TreasuryModuleProps> = ({
                 subscriptions={externalSubscriptions ?? []}
                 onUpdateSubscriptions={onUpdateSubscriptions}
                 providers={providers}
+                config={config}
+                sedesCatalog={sedesCatalog}
+                exchangeRateUsdToPen={exchangeRateUsdToPen}
               />
             )}
             

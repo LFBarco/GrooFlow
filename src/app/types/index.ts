@@ -43,6 +43,8 @@ export interface Transaction {
   location?: string; // Nuevo: Sede (Principal, Norte, etc.)
   /** Área operativa para centro de costo; si falta se usa el área del proveedor. */
   area?: string;
+  /** Id de factura de Tesorería origen (evita doble conteo en Flujo de Caja). */
+  sourceTreasuryInvoiceId?: string;
 }
 
 export interface MonthlyStats {
@@ -643,6 +645,8 @@ export interface SystemSettings {
   businessRuc: string;
   businessLogo?: string; // Data URL of the uploaded logo
   currency: string;
+  /** Tipo de cambio referencial USD → PEN usado para proyectar obligaciones en dólares en Flujo de Caja. */
+  exchangeRateUsdToPen?: number;
   initialBalance?: number;
   initialBalanceDate?: string;
   providers?: ProviderSettings;

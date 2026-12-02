@@ -47,7 +47,16 @@ export function normalizeTreasurySubscriptions(raw: unknown): Subscription[] {
     return {
       ...r,
       amount: Number(r.amount) || 0,
-      dayOfMonth: Math.min(28, Math.max(1, Number(r.dayOfMonth) || 1)),
+      currency: r.currency === 'USD' ? 'USD' : 'PEN',
+      exchangeRate:
+        r.exchangeRate != null && Number.isFinite(Number(r.exchangeRate)) && Number(r.exchangeRate) > 0
+          ? Number(r.exchangeRate)
+          : undefined,
+      dayOfMonth: Math.min(31, Math.max(1, Number(r.dayOfMonth) || 1)),
+      subcategory: r.subcategory?.trim() || undefined,
+      concept: r.concept?.trim() || undefined,
+      branchId: r.branchId?.trim() || undefined,
+      active: r.active !== false,
       autoGenerate: r.autoGenerate !== false,
       lastGenerated: asOptionalDate(r.lastGenerated),
       nextDueDate: asDate(r.nextDueDate),

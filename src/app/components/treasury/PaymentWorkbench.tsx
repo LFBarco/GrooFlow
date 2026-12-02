@@ -7,14 +7,35 @@ import {
   AlertCircle, 
   Download, 
   Search,
-  FileText
+  FileText,
+  Pencil
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { formatCurrencyEs, formatPercentEs } from '../../utils/numberFormat';
+import { formatCurrencyEs, formatNumberEs, formatPercentEs } from '../../utils/numberFormat';
 import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { toast } from 'sonner';
+import { type ConfigStructure, getSubcategories } from '../../data/initialData';
+import { convertToPen, DEFAULT_USD_TO_PEN_RATE } from '../../utils/tripleLayerCashFlow';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../ui/dialog';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+import { Label } from '../ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../ui/select';
 
 import { TableSkeletonRows } from '../ui/table-skeleton';
 
@@ -26,6 +47,10 @@ interface PaymentWorkbenchProps {
   isLoading?: boolean;
   onSchedulePayment: (invoiceIds: string[]) => void;
   onApprovePayment?: (invoiceIds: string[]) => void;
+  onUpdateInvoice?: (updated: Invoice) => void;
+  config?: ConfigStructure;
+  sedesCatalog?: string[];
+  exchangeRateUsdToPen?: number;
   bankBalance: number;
 }
 
@@ -34,10 +59,98 @@ export const PaymentWorkbench: React.FC<PaymentWorkbenchProps> = ({
   isLoading = false,
   onSchedulePayment,
   onApprovePayment,
+  onUpdateInvoice,
+  config,
+  sedesCatalog = [],
+  exchangeRateUsdToPen = DEFAULT_USD_TO_PEN_RATE,
   bankBalance 
 }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [filterText, setFilterText] = useState('');
+  const [editingInv, setEditingInv] = useState<Invoice | null>(null);
+  const [editCategory, setEditCategory] = useState('');
+  const [editSubcategory, setEditSubcategory] = useState('');
+  const [editConcept, setEditConcept] = useState('');
+  const [editCurrency, setEditCurrency] = useState<'PEN' | 'USD'>('PEN');
+  const [editExchangeRate, setEditExchangeRate] = useState('');
+  const [editTentativeDate, setEditTentativeDate] = useState('');
+  const [editBranchId, setEditBranchId] = useState('');
+
+  const expenseCategories = useMemo(() => {
+    if (!config) return [] as string[];
+    return Object.entries(config)
+      .filter(([, def]) => def && typeof def === 'object' && def.type === 'expense')
+      .map(([name]) => name);
+  }, [config]);
+
+  const subcategoriesForEdit = useMemo(() => {
+    if (!config || !editCategory || !config[editCategory]) return [];
+    return getSubcategories(config[editCategory]!, editCategory);
+  }, [config, editCategory]);
+
+  const conceptsForEdit = useMemo(() => {
+    const sub = subcategoriesForEdit.find((s) => s.name === editSubcategory);
+    return sub?.concepts ?? [];
+  }, [subcategoriesForEdit, editSubcategory]);
+
+  const openClassifyDialog = (inv: Invoice) => {
+    const matchedCat =
+      expenseCategories.find((c) => c.toLowerCase() === (inv.category || '').trim().toLowerCase()) ||
+      inv.category ||
+      expenseCategories[0] ||
+      '';
+    const subs = config && matchedCat && config[matchedCat] ? getSubcategories(config[matchedCat]!, matchedCat) : [];
+    const matchedSub =
+      (inv.subcategory && subs.find((s) => s.name.toLowerCase() === inv.subcategory!.toLowerCase())?.name) ||
+      inv.subcategory ||
+      subs[0]?.name ||
+      '';
+    const subObj = subs.find((s) => s.name === matchedSub);
+    const matchedCon =
+      (inv.concept && subObj?.concepts.find((c) => c.name.toLowerCase() === inv.concept!.toLowerCase())?.name) ||
+      inv.concept ||
+      subObj?.concepts?.[0]?.name ||
+      '';
+    setEditingInv(inv);
+    setEditCategory(matchedCat);
+    setEditSubcategory(matchedSub);
+    setEditConcept(matchedCon);
+    setEditCurrency(inv.currency === 'USD' ? 'USD' : 'PEN');
+    setEditExchangeRate(inv.exchangeRate ? String(inv.exchangeRate) : '');
+    setEditTentativeDate(
+      inv.tentativePaymentDate instanceof Date && !Number.isNaN(inv.tentativePaymentDate.getTime())
+        ? format(inv.tentativePaymentDate, 'yyyy-MM-dd')
+        : format(new Date(), 'yyyy-MM-dd')
+    );
+    setEditBranchId(inv.branchId || sedesCatalog[0] || 'Principal');
+  };
+
+  const handleSaveClassify = () => {
+    if (!editingInv || !onUpdateInvoice) return;
+    const parsedRate =
+      editCurrency === 'USD' && editExchangeRate.trim() ? Number(editExchangeRate) : undefined;
+    if (
+      editCurrency === 'USD' &&
+      editExchangeRate.trim() &&
+      (!Number.isFinite(parsedRate) || (parsedRate ?? 0) <= 0)
+    ) {
+      toast.error('Ingresa un tipo de cambio válido o déjalo vacío para usar el TC global.');
+      return;
+    }
+    const nextDate = editTentativeDate ? new Date(`${editTentativeDate}T12:00:00`) : editingInv.tentativePaymentDate;
+    onUpdateInvoice({
+      ...editingInv,
+      category: editCategory.trim() || editingInv.category,
+      subcategory: editSubcategory.trim() || undefined,
+      concept: editConcept.trim() || undefined,
+      currency: editCurrency,
+      exchangeRate: parsedRate,
+      tentativePaymentDate: Number.isNaN(nextDate.getTime()) ? editingInv.tentativePaymentDate : nextDate,
+      branchId: editBranchId.trim() || editingInv.branchId,
+    });
+    toast.success('Obligación clasificada para el Flujo de Caja');
+    setEditingInv(null);
+  };
   
   // Filter only pending invoices
   const pendingInvoices = useMemo(() => {
@@ -52,8 +165,11 @@ export const PaymentWorkbench: React.FC<PaymentWorkbenchProps> = ({
   const totalSelected = useMemo(() => {
     return pendingInvoices
       .filter(inv => selectedIds.has(inv.id))
-      .reduce((sum, inv) => sum + inv.amount, 0);
-  }, [pendingInvoices, selectedIds]);
+      .reduce(
+        (sum, inv) => sum + convertToPen(inv.amount, inv.currency, inv.exchangeRate, exchangeRateUsdToPen),
+        0
+      );
+  }, [pendingInvoices, selectedIds, exchangeRateUsdToPen]);
 
   /** Breakdown by currency for the selected invoices */
   const selectedByCurrency = useMemo(() => {
@@ -368,12 +484,32 @@ export const PaymentWorkbench: React.FC<PaymentWorkbenchProps> = ({
                         <div className="text-xs text-muted-foreground font-mono mt-0.5">{inv.documentNumber}</div>
                       </td>
                       <td className="px-4 py-4">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground border border-border">
-                          {inv.category}
-                        </span>
+                        <div className="flex flex-col gap-1">
+                          <span className="inline-flex w-fit items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-muted text-foreground border border-border">
+                            {inv.category}
+                          </span>
+                          {inv.subcategory || inv.concept ? (
+                            <span className="text-[11px] text-muted-foreground">
+                              {[inv.subcategory, inv.concept].filter(Boolean).join(' › ')}
+                            </span>
+                          ) : !inv.id.startsWith('rxh-') ? (
+                            <span className="inline-flex w-fit items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                              Por clasificar
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td className="px-4 py-4 text-right font-mono font-bold text-foreground">
-                        {formatCurrencyEs(inv.amount)}
+                        {inv.currency === 'USD' ? (
+                          <div>
+                            <div>US$ {formatNumberEs(inv.amount, 2)}</div>
+                            <div className="text-[11px] font-normal text-muted-foreground">
+                              ≈ {formatCurrencyEs(convertToPen(inv.amount, 'USD', inv.exchangeRate, exchangeRateUsdToPen))}
+                            </div>
+                          </div>
+                        ) : (
+                          formatCurrencyEs(inv.amount)
+                        )}
                       </td>
                       <td className="px-4 py-4 text-muted-foreground text-sm">
                          {format(inv.tentativePaymentDate, 'dd/MM/yyyy')}
@@ -382,9 +518,22 @@ export const PaymentWorkbench: React.FC<PaymentWorkbenchProps> = ({
                         {inv.branchId}
                       </td>
                       <td className="px-6 py-4 text-center">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 border border-yellow-200 dark:border-yellow-800">
-                          Pendiente
-                        </span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 border border-yellow-200 dark:border-yellow-800">
+                            Pendiente
+                          </span>
+                          {onUpdateInvoice && !inv.id.startsWith('rxh-') ? (
+                            <button
+                              type="button"
+                              onClick={() => openClassifyDialog(inv)}
+                              className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                              title="Clasificar / editar para Flujo de Caja"
+                              aria-label="Clasificar obligación"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     </motion.tr>
                   );
@@ -394,6 +543,151 @@ export const PaymentWorkbench: React.FC<PaymentWorkbenchProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Modal de clasificación para el analista de Tesorería */}
+      <Dialog open={Boolean(editingInv)} onOpenChange={(open) => { if (!open) setEditingInv(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Clasificar obligación para Flujo de Caja</DialogTitle>
+            <DialogDescription>
+              {editingInv ? `${editingInv.providerName} · ${editingInv.documentType} ${editingInv.documentNumber}` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {editingInv ? (
+            <div className="grid gap-3 py-2">
+              <div className="rounded-xl border border-border/70 bg-muted/20 p-3 space-y-2.5">
+                <p className="text-xs font-semibold text-foreground">Ubicación en Flujo de Caja</p>
+                <div className="space-y-1.5">
+                  <Label>Categoría</Label>
+                  {expenseCategories.length > 0 ? (
+                    <Select
+                      value={editCategory}
+                      onValueChange={(nextCat) => {
+                        setEditCategory(nextCat);
+                        const subs = config && config[nextCat] ? getSubcategories(config[nextCat]!, nextCat) : [];
+                        setEditSubcategory(subs[0]?.name ?? '');
+                        setEditConcept(subs[0]?.concepts?.[0]?.name ?? '');
+                      }}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Selecciona categoría" /></SelectTrigger>
+                      <SelectContent>
+                        {expenseCategories.map((c) => (
+                          <SelectItem key={c} value={c}>{c}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input value={editCategory} onChange={(e) => setEditCategory(e.target.value)} />
+                  )}
+                </div>
+
+                {subcategoriesForEdit.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <Label>Subcategoría</Label>
+                    <Select
+                      value={editSubcategory}
+                      onValueChange={(nextSub) => {
+                        setEditSubcategory(nextSub);
+                        const subObj = subcategoriesForEdit.find((s) => s.name === nextSub);
+                        setEditConcept(subObj?.concepts?.[0]?.name ?? '');
+                      }}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Selecciona subcategoría" /></SelectTrigger>
+                      <SelectContent>
+                        {subcategoriesForEdit.map((s) => (
+                          <SelectItem key={s.id} value={s.name}>{s.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+
+                {conceptsForEdit.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <Label>Concepto</Label>
+                    <Select value={editConcept} onValueChange={setEditConcept}>
+                      <SelectTrigger><SelectValue placeholder="Selecciona concepto" /></SelectTrigger>
+                      <SelectContent>
+                        {conceptsForEdit.map((con) => (
+                          <SelectItem key={con.id} value={con.name}>{con.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Moneda</Label>
+                  <Select value={editCurrency} onValueChange={(v) => setEditCurrency(v as 'PEN' | 'USD')}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="PEN">PEN (S/)</SelectItem>
+                      <SelectItem value="USD">USD (US$)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Fecha tentativa de pago</Label>
+                  <Input type="date" value={editTentativeDate} onChange={(e) => setEditTentativeDate(e.target.value)} />
+                </div>
+              </div>
+
+              {editCurrency === 'USD' ? (
+                <div className="grid grid-cols-2 gap-3 items-end rounded-lg border border-indigo-500/25 bg-indigo-500/5 p-2.5">
+                  <div className="space-y-1">
+                    <Label className="text-xs">TC aplicado (opcional)</Label>
+                    <Input
+                      type="number"
+                      step="0.001"
+                      min="0"
+                      placeholder={`Global: ${exchangeRateUsdToPen}`}
+                      value={editExchangeRate}
+                      onChange={(e) => setEditExchangeRate(e.target.value)}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="text-right text-xs">
+                    <p className="text-muted-foreground">Equivalente en soles:</p>
+                    <p className="font-bold text-indigo-700 dark:text-indigo-200 tabular-nums">
+                      {formatCurrencyEs(
+                        convertToPen(
+                          editingInv.amount,
+                          'USD',
+                          editExchangeRate.trim() ? Number(editExchangeRate) : undefined,
+                          exchangeRateUsdToPen
+                        )
+                      )}
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <Label>Sede</Label>
+                {sedesCatalog.length > 0 ? (
+                  <Select value={editBranchId} onValueChange={setEditBranchId}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Global">Global</SelectItem>
+                      {sedesCatalog.map((s) => (
+                        <SelectItem key={s} value={s}>{s}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input value={editBranchId} onChange={(e) => setEditBranchId(e.target.value)} />
+                )}
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditingInv(null)}>Cancelar</Button>
+            <Button type="button" onClick={handleSaveClassify}>Guardar clasificación</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

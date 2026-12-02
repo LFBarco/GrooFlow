@@ -1,11 +1,33 @@
 import { format, isSameDay, startOfDay } from 'date-fns';
 import type { Transaction } from '../types';
 import type { InvoiceDraft } from '../types';
-import type { Invoice, PaymentStatus } from '../components/treasury/types';
+import type { Invoice, PaymentStatus, Subscription } from '../components/treasury/types';
 import type { ConfigStructure, CategoryDefinition } from '../data/initialData';
 import { getSubcategories } from '../data/initialData';
 import { findMatchingLabel } from './labelMatch';
 import { parseTransactionDate } from './transactionDate';
+
+export const DEFAULT_USD_TO_PEN_RATE = 3.75;
+
+/** Convierte un monto a Soles (PEN) aplicando TC pactado o TC global cuando currency === 'USD'. */
+export function convertToPen(
+  amount: number,
+  currency?: string,
+  itemExchangeRate?: number,
+  globalExchangeRate?: number
+): number {
+  const base = Number(amount) || 0;
+  if (base === 0) return 0;
+  const isUsd = String(currency || 'PEN').trim().toUpperCase() === 'USD';
+  if (!isUsd) return base;
+  const rate =
+    itemExchangeRate != null && Number.isFinite(itemExchangeRate) && itemExchangeRate > 0
+      ? itemExchangeRate
+      : globalExchangeRate != null && Number.isFinite(globalExchangeRate) && globalExchangeRate > 0
+        ? globalExchangeRate
+        : DEFAULT_USD_TO_PEN_RATE;
+  return Math.round(base * rate * 100) / 100;
+}
 
 export type SourceLayer = 'REAL' | 'PROJ' | 'EST';
 
@@ -39,16 +61,22 @@ export function coerceTreasuryDate(value: unknown): Date {
 /** Convierte KV/JSON suelto a `Invoice` usable. */
 export function normalizeTreasuryInvoice(raw: Record<string, unknown>): Invoice {
   const status = String(raw.status || 'pending') as PaymentStatus;
+  const rawRate = raw.exchangeRate != null ? Number(raw.exchangeRate) : undefined;
   return {
     id: String(raw.id || Math.random()),
     providerName: String(raw.providerName || ''),
     providerRuc: String(raw.providerRuc || ''),
     amount: Number(raw.amount) || 0,
-    currency: (raw.currency as Invoice['currency']) || 'PEN',
+    currency: String(raw.currency || 'PEN').toUpperCase() === 'USD' ? 'USD' : 'PEN',
+    exchangeRate: rawRate != null && Number.isFinite(rawRate) && rawRate > 0 ? rawRate : undefined,
     issueDate: coerceTreasuryDate(raw.issueDate),
     dueDate: coerceTreasuryDate(raw.dueDate),
     tentativePaymentDate: coerceTreasuryDate(raw.tentativePaymentDate ?? raw.dueDate),
     category: String(raw.category || 'Proveedores'),
+    subcategory: typeof raw.subcategory === 'string' && raw.subcategory.trim() ? raw.subcategory.trim() : undefined,
+    concept: typeof raw.concept === 'string' && raw.concept.trim() ? raw.concept.trim() : undefined,
+    subscriptionId:
+      typeof raw.subscriptionId === 'string' && raw.subscriptionId.trim() ? raw.subscriptionId.trim() : undefined,
     status,
     branchId: String(raw.branchId || 'Principal'),
     description: String(raw.description || ''),
@@ -72,15 +100,52 @@ function mapTreasuryCategoryToConfig(treasuryCat: string, config: ConfigStructur
 
 function findExpenseConceptBucket(
   categoryKey: string,
-  invoice: Invoice,
+  item: { providerName?: string; description?: string; subcategory?: string; concept?: string },
   config: ConfigStructure
 ): { subcategory: string; concept: string } {
   const def = config[categoryKey];
   if (!isValidCategoryDefinition(def) || def.type !== 'expense')
-    return { subcategory: 'General', concept: 'General' };
+    return { subcategory: item.subcategory || 'General', concept: item.concept || 'General' };
   const subs = getSubcategories(def, categoryKey);
-  const pn = invoice.providerName.toLowerCase().trim();
-  const desc = invoice.description.toLowerCase().trim();
+
+  // 1. Respetar subcategoría y/o concepto elegidos explícitamente
+  const explicitSub = (item.subcategory || '').trim();
+  const explicitConcept = (item.concept || '').trim();
+  if (explicitSub) {
+    const matchedSubName = findMatchingLabel(subs.map((s) => s.name), explicitSub);
+    const matchedSub = matchedSubName ? subs.find((s) => s.name === matchedSubName) : undefined;
+    if (matchedSub) {
+      if (explicitConcept) {
+        const matchedCon = findMatchingLabel(
+          matchedSub.concepts.map((c) => c.name),
+          explicitConcept
+        );
+        return {
+          subcategory: matchedSub.name,
+          concept: matchedCon || matchedSub.concepts[0]?.name || explicitConcept,
+        };
+      }
+      return {
+        subcategory: matchedSub.name,
+        concept: matchedSub.concepts[0]?.name || matchedSub.name,
+      };
+    }
+  }
+  if (explicitConcept) {
+    for (const sub of subs) {
+      const matchedCon = findMatchingLabel(
+        sub.concepts.map((c) => c.name),
+        explicitConcept
+      );
+      if (matchedCon) {
+        return { subcategory: sub.name, concept: matchedCon };
+      }
+    }
+  }
+
+  // 2. Inferencia por nombre de proveedor o descripción (legado)
+  const pn = (item.providerName || '').toLowerCase().trim();
+  const desc = (item.description || '').toLowerCase().trim();
   for (const sub of subs) {
     for (const c of sub.concepts) {
       const cn = c.name.toLowerCase();
@@ -95,6 +160,39 @@ function findExpenseConceptBucket(
     subcategory: firstSub?.name || 'General',
     concept: firstConcept?.name || 'General',
   };
+}
+
+/** Calcula las fechas de vencimiento dentro de un mes (year, month) para una suscripción recurrente. */
+export function subscriptionDatesInMonth(sub: Subscription, year: number, month: number): Date[] {
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const clampedDay = Math.min(Math.max(1, Number(sub.dayOfMonth) || 1), daysInMonth);
+  const freq = sub.frequency || 'monthly';
+
+  if (freq === 'monthly') {
+    return [new Date(year, month, clampedDay)];
+  }
+
+  if (freq === 'quarterly') {
+    const anchor = coerceTreasuryDate(sub.nextDueDate);
+    const diffMonths = (year - anchor.getFullYear()) * 12 + (month - anchor.getMonth());
+    if (diffMonths % 3 === 0) {
+      return [new Date(year, month, clampedDay)];
+    }
+    return [];
+  }
+
+  if (freq === 'weekly') {
+    const anchor = coerceTreasuryDate(sub.nextDueDate);
+    const targetDow = Number.isNaN(anchor.getTime()) ? 1 : anchor.getDay();
+    const dates: Date[] = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dt = new Date(year, month, d);
+      if (dt.getDay() === targetDow) dates.push(dt);
+    }
+    return dates;
+  }
+
+  return [new Date(year, month, clampedDay)];
 }
 
 function treasuryIsReal(status: PaymentStatus): boolean {
@@ -211,6 +309,9 @@ export function buildTripleLayerDailyMatrix(opts: {
   config: ConfigStructure;
   transactions: Transaction[];
   treasuryInvoices: Invoice[];
+  treasurySubscriptions?: Subscription[];
+  /** Tipo de cambio global USD → PEN (default 3.75). */
+  exchangeRateUsdToPen?: number;
   monthAnchor: Date;
   TODAY: Date;
   /** Monto EST opcional desde IA / presupuesto: clave cellsStorageKey sin category prefix split */
@@ -218,7 +319,15 @@ export function buildTripleLayerDailyMatrix(opts: {
   /** defaultDay mensual aplicado cuando no hay datos superiores aún visibles */
   applyDefaultDayEstimates?: boolean;
 }): Map<string, Partial<Record<SourceLayer, number>>> {
-  const { config, transactions, treasuryInvoices, monthAnchor, TODAY } = opts;
+  const {
+    config,
+    transactions,
+    treasuryInvoices,
+    treasurySubscriptions = [],
+    exchangeRateUsdToPen = DEFAULT_USD_TO_PEN_RATE,
+    monthAnchor,
+    TODAY,
+  } = opts;
   const matrix: Matrix = new Map();
 
   const year = monthAnchor.getFullYear();
@@ -227,14 +336,31 @@ export function buildTripleLayerDailyMatrix(opts: {
 
   const sodToday = startOfDay(TODAY);
 
-  /** Treasury */
+  /** Transacciones ya creadas desde pagos de Tesorería (evita doble conteo) */
+  const txTreasuryInvoiceIds = new Set<string>();
+  for (const t of transactions) {
+    if (t.sourceTreasuryInvoiceId) txTreasuryInvoiceIds.add(t.sourceTreasuryInvoiceId);
+  }
+
+  /** Treasury Invoices (con conversión USD → PEN) */
+  const coveredSubscriptionIdsInMonth = new Set<string>();
+  const coveredProviderCategoryKeysInMonth = new Set<string>();
   for (const inv of treasuryInvoices) {
-    const amt = Number(inv.amount) || 0;
-    if (amt <= 0) continue;
+    const rawAmt = Number(inv.amount) || 0;
+    if (rawAmt <= 0) continue;
+    const amt = convertToPen(rawAmt, inv.currency, inv.exchangeRate, exchangeRateUsdToPen);
     const cat = mapTreasuryCategoryToConfig(inv.category, config);
     const bucket = findExpenseConceptBucket(cat, inv, config);
     const pd = paymentDate(inv);
     if (pd.getFullYear() !== year || pd.getMonth() !== month) continue;
+
+    if (inv.subscriptionId) coveredSubscriptionIdsInMonth.add(inv.subscriptionId);
+    coveredProviderCategoryKeysInMonth.add(
+      `${inv.providerName.trim().toLowerCase()}|${cat.toLowerCase()}|${bucket.subcategory.toLowerCase()}|${bucket.concept.toLowerCase()}`
+    );
+
+    // Si el pago ya generó su Transaction en libro de Transacciones, no duplicar aquí.
+    if (txTreasuryInvoiceIds.has(inv.id)) continue;
 
     const key = cellStorageKey(cat, bucket.subcategory, bucket.concept, pd);
     const layer: SourceLayer = treasuryIsReal(inv.status)
@@ -244,6 +370,35 @@ export function buildTripleLayerDailyMatrix(opts: {
         : 'PROJ';
     if (!treasuryIsReal(inv.status) && !treasuryIsProjected(inv.status)) continue;
     addToMatrix(matrix, key, layer, amt, 'expense', 'expense');
+  }
+
+  /** Suscripciones fijas activas → proyección automática en capa PROJ (sin duplicar facturas del mes) */
+  for (const sub of treasurySubscriptions) {
+    if (sub.active === false) continue;
+    const rawAmt = Number(sub.amount) || 0;
+    if (rawAmt <= 0) continue;
+    if (coveredSubscriptionIdsInMonth.has(sub.id)) continue;
+
+    const cat = mapTreasuryCategoryToConfig(sub.category, config);
+    const bucket = findExpenseConceptBucket(
+      cat,
+      {
+        providerName: sub.providerName,
+        description: sub.name,
+        subcategory: sub.subcategory,
+        concept: sub.concept,
+      },
+      config
+    );
+    const dedupKey = `${(sub.providerName || '').trim().toLowerCase()}|${cat.toLowerCase()}|${bucket.subcategory.toLowerCase()}|${bucket.concept.toLowerCase()}`;
+    if (coveredProviderCategoryKeysInMonth.has(dedupKey)) continue;
+
+    const amt = convertToPen(rawAmt, sub.currency, sub.exchangeRate, exchangeRateUsdToPen);
+    const dueDates = subscriptionDatesInMonth(sub, year, month);
+    for (const dueDate of dueDates) {
+      const key = cellStorageKey(cat, bucket.subcategory, bucket.concept, dueDate);
+      addToMatrix(matrix, key, 'PROJ', amt, 'expense', 'expense');
+    }
   }
 
   /** Transacciones: pasado estrictamente antes de hoy → REAL; desde hoy en adelante → PROJ */
@@ -281,10 +436,12 @@ export function buildTripleLayerDailyMatrix(opts: {
       }
       if (!effectiveConcept) continue;
 
-      const layer: SourceLayer = sod < sodToday ? 'REAL' : 'PROJ';
+      const layer: SourceLayer =
+        t.sourceTreasuryInvoiceId || sod < sodToday ? 'REAL' : 'PROJ';
 
       const key = cellStorageKey(category, subcategory, effectiveConcept, dayDate);
-      addToMatrix(matrix, key, layer, Number(t.amount) || 0, kind, t.type);
+      const txAmountPen = convertToPen(Number(t.amount) || 0, t.currency, undefined, exchangeRateUsdToPen);
+      addToMatrix(matrix, key, layer, txAmountPen, kind, t.type);
     }
   }
 

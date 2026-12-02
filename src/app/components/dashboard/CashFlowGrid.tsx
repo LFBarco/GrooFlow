@@ -51,10 +51,15 @@ import { generateEntityId } from '../../utils/generateEntityId';
 import { downloadCashFlowCsv } from '../../utils/cashFlowExportCsv';
 import { goLiveIncludesTreasury } from '../../config/goLive';
 import { parseTransactionDate } from '../../utils/transactionDate';
-import type { Invoice as TreasuryInvoice } from '../treasury/types';
+import type {
+  BankMovement as TreasuryBankMovement,
+  Invoice as TreasuryInvoice,
+  Subscription as TreasurySubscription,
+} from '../treasury/types';
 import {
   buildTripleLayerDailyMatrix,
   cellStorageKey,
+  DEFAULT_USD_TO_PEN_RATE,
   iterConceptRows,
   normalizeTreasuryInvoice,
   projectedDraftInvoicesExpense,
@@ -77,6 +82,8 @@ interface CashFlowGridProps {
   onAddProjectedTransactions?: (txs: Transaction[]) => void;
   invoices?: InvoiceDraft[];
   treasuryInvoices?: Array<TreasuryInvoice | Record<string, unknown>>;
+  treasurySubscriptions?: TreasurySubscription[];
+  treasuryBankMovements?: TreasuryBankMovement[];
   onViewDateChange?: (d: Date) => void;
   onUpsertProjectedCell?: (payload: {
     category: string;
@@ -159,6 +166,8 @@ export function CashFlowGrid({
   onAddProjectedTransactions,
   invoices = [],
   treasuryInvoices = [],
+  treasurySubscriptions = [],
+  treasuryBankMovements = [],
   onViewDateChange,
   onUpsertProjectedCell,
 }: CashFlowGridProps) {
@@ -399,18 +408,82 @@ export function CashFlowGrid({
     [draggedCategory, expenseStructure, incomeStructure, sortEntriesByOrder, updateCategoryOrder]
   );
 
+  const exchangeRateUsdToPen =
+    systemSettings?.exchangeRateUsdToPen != null &&
+    Number.isFinite(Number(systemSettings.exchangeRateUsdToPen)) &&
+    Number(systemSettings.exchangeRateUsdToPen) > 0
+      ? Number(systemSettings.exchangeRateUsdToPen)
+      : DEFAULT_USD_TO_PEN_RATE;
+
+  const [exchangeRateDialogOpen, setExchangeRateDialogOpen] = useState(false);
+  const [tempExchangeRate, setTempExchangeRate] = useState(String(exchangeRateUsdToPen));
+
+  const handleOpenExchangeRateDialog = () => {
+    setTempExchangeRate(String(exchangeRateUsdToPen));
+    setExchangeRateDialogOpen(true);
+  };
+
+  const handleSaveExchangeRate = () => {
+    const parsed = Number(tempExchangeRate);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      toast.error('Ingresa un tipo de cambio válido mayor a 0.');
+      return;
+    }
+    if (onUpdateSettings && systemSettings) {
+      onUpdateSettings({
+        ...systemSettings,
+        exchangeRateUsdToPen: Math.round(parsed * 1000) / 1000,
+      });
+      toast.success(`Tipo de cambio actualizado a S/ ${parsed.toFixed(3)}`);
+      setExchangeRateDialogOpen(false);
+    }
+  };
+
+  const { bankNetByCol, hasBankMovementsInView } = useMemo(() => {
+    const totals = columns.map((colDate) => {
+      let sum = 0;
+      let count = 0;
+      for (const m of treasuryBankMovements) {
+        const md = m.date instanceof Date ? m.date : new Date(m.date);
+        if (Number.isNaN(md.getTime())) continue;
+        const match = viewMode === 'daily' ? isSameDay(md, colDate) : isSameMonth(md, colDate);
+        if (match) {
+          sum += Number(m.amount) || 0;
+          count += 1;
+        }
+      }
+      return { sum: Math.round(sum * 100) / 100, count };
+    });
+    return {
+      bankNetByCol: totals,
+      hasBankMovementsInView: totals.some((t) => t.count > 0),
+    };
+  }, [columns, treasuryBankMovements, viewMode]);
+
   const matrixDaily = useMemo(
     () =>
       buildTripleLayerDailyMatrix({
         config,
         transactions,
         treasuryInvoices: treasuryNormalized,
+        treasurySubscriptions: treasuryEnabled ? treasurySubscriptions : [],
+        exchangeRateUsdToPen,
         monthAnchor: safeCurrentDate,
         TODAY,
         aiEstimates,
         applyDefaultDayEstimates: true,
       }),
-    [config, transactions, treasuryNormalized, safeCurrentDate, TODAY, aiEstimates]
+    [
+      config,
+      transactions,
+      treasuryNormalized,
+      treasuryEnabled,
+      treasurySubscriptions,
+      exchangeRateUsdToPen,
+      safeCurrentDate,
+      TODAY,
+      aiEstimates,
+    ]
   );
 
   const hasTransactionForCell = useCallback(
@@ -1672,6 +1745,19 @@ export function CashFlowGrid({
               </label>
             </div>
 
+            {onUpdateSettings && systemSettings ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-9 gap-1.5 text-xs font-mono border-indigo-500/35 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-500/10"
+                onClick={handleOpenExchangeRateDialog}
+                title="Tipo de cambio referencial USD → PEN para proyectar obligaciones y suscripciones en dólares"
+              >
+                TC USD: S/ {exchangeRateUsdToPen.toFixed(3)}
+              </Button>
+            ) : null}
+
             <Button
               type="button"
               size="sm"
@@ -1958,6 +2044,68 @@ export function CashFlowGrid({
                     {formatMoney(endBalances[endBalances.length - 1] ?? 0)}
                   </td>
                 </tr>
+
+                {hasBankMovementsInView && (
+                  <>
+                    <tr className="border-t border-indigo-500/25">
+                      <td colSpan={2} className="sticky left-0 z-20 p-2 text-[11px] font-semibold uppercase text-indigo-800 bg-indigo-50/70 border-r border-border dark:text-indigo-200 dark:bg-[#13132b] dark:border-white/10">
+                        Extracto bancario (neto)
+                      </td>
+                      {columns.map((_, i) => {
+                        const cell = bankNetByCol[i];
+                        return (
+                          <td
+                            key={`bnk-${i}`}
+                            className="p-2 text-right border-r border-white/10 text-[11px] font-mono text-indigo-800 dark:text-indigo-200"
+                          >
+                            {cell && cell.count > 0 ? formatMoney(cell.sum) : '—'}
+                          </td>
+                        );
+                      })}
+                      <td className="sticky right-0 z-20 p-2 text-right text-xs font-bold font-mono border-l border-border bg-indigo-50/70 text-indigo-900 dark:border-white/10 dark:bg-[#13132b] dark:text-indigo-100">
+                        {formatMoney(bankNetByCol.reduce((a, b) => a + b.sum, 0))}
+                      </td>
+                    </tr>
+                    <tr className="border-t border-amber-500/25">
+                      <td colSpan={2} className="sticky left-0 z-20 p-2 text-[11px] font-semibold uppercase text-amber-800 bg-amber-50/70 border-r border-border dark:text-amber-200 dark:bg-[#1d170c] dark:border-white/10">
+                        Dif. extracto vs flujo neto
+                      </td>
+                      {columns.map((date, i) => {
+                        const cell = bankNetByCol[i];
+                        if (!cell || cell.count === 0) {
+                          return (
+                            <td key={`dif-${i}`} className="p-2 text-right border-r border-white/10 text-[11px] font-mono text-muted-foreground">
+                              —
+                            </td>
+                          );
+                        }
+                        const flowNet = (endBalances[i] ?? 0) - (startBalances[i] ?? 0);
+                        const diff = Math.round((cell.sum - flowNet) * 100) / 100;
+                        const ok = Math.abs(diff) < 0.05;
+                        return (
+                          <td
+                            key={`dif-${i}`}
+                            title={`Extracto: ${formatMoney(cell.sum)} · Flujo neto día (${format(date, 'dd/MM')}): ${formatMoney(flowNet)}`}
+                            className={clsx(
+                              'p-2 text-right border-r border-white/10 text-[11px] font-mono font-semibold',
+                              ok
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-amber-800 bg-amber-50/80 dark:text-amber-300 dark:bg-amber-950/30'
+                            )}
+                          >
+                            {ok ? '0.00' : formatMoney(diff)}
+                          </td>
+                        );
+                      })}
+                      <td className="sticky right-0 z-20 p-2 text-right text-xs font-bold font-mono border-l border-border bg-amber-50/70 text-amber-900 dark:border-white/10 dark:bg-[#1d170c] dark:text-amber-100">
+                        {formatMoney(
+                          bankNetByCol.reduce((a, b) => a + b.sum, 0) -
+                            ((endBalances[endBalances.length - 1] ?? 0) - initialBalance)
+                        )}
+                      </td>
+                    </tr>
+                  </>
+                )}
               </tbody>
           </table>
         </div>
@@ -2184,6 +2332,37 @@ export function CashFlowGrid({
               Cancelar
             </Button>
             <Button onClick={saveSettings}>Guardar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={exchangeRateDialogOpen} onOpenChange={setExchangeRateDialogOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Tipo de cambio (USD → PEN)</DialogTitle>
+            <DialogDescription>
+              Se aplica automáticamente para convertir obligaciones y suscripciones fijas en dólares (ej. alquileres) dentro del Flujo de Caja.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3 py-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="cf-exchange-rate">Soles por 1 USD</Label>
+              <Input
+                id="cf-exchange-rate"
+                type="number"
+                step="0.001"
+                min="0.1"
+                value={tempExchangeRate}
+                onChange={(e) => setTempExchangeRate(e.target.value)}
+                placeholder="3.750"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExchangeRateDialogOpen(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={handleSaveExchangeRate}>Guardar TC</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

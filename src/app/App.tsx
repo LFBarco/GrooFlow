@@ -16,6 +16,9 @@ import {
 } from "./utils/sedesCatalog";
 import { normalizeSedeKey } from "./utils/gestionSedes";
 import { getBankAccounts } from "./utils/bankAccounts";
+import { ingestExpenseQuiet } from "./utils/mgrPnlBridge";
+import { convertToPen } from "./utils/tripleLayerCashFlow";
+import type { Invoice as TreasuryInvoice } from "./components/treasury/types";
 import { Role, DEFAULT_ROLES } from "./components/users/types";
 import { initialStructure, ConfigStructure, initialSystemSettings, mergeSystemSettings, mergePettyCashPrintCounters, getSubcategories, mergeConfigStructure } from "./data/initialData";
 import {
@@ -2600,9 +2603,96 @@ export default function App() {
         details: `Creó transacción ${newTransaction.type} · S/ ${newTransaction.amount}`,
         transactionId: newTransaction.id,
       });
+      if (newTransaction.type === 'expense' && newTransaction.amount > 0) {
+        const prov = newTransaction.providerId
+          ? providers.find((p) => p.id === newTransaction.providerId)
+          : undefined;
+        void ingestExpenseQuiet({
+          fecha: newTransaction.date,
+          monto: convertToPen(
+            newTransaction.amount,
+            newTransaction.currency,
+            undefined,
+            systemSettings.exchangeRateUsdToPen
+          ),
+          concepto:
+            newTransaction.description ||
+            [newTransaction.category, newTransaction.subcategory, newTransaction.concept]
+              .filter(Boolean)
+              .join(' · '),
+          accountingAccount: prov?.accountingAccount,
+          location: newTransaction.location,
+          origen_tipo: 'transaccion',
+          origen_id: newTransaction.id,
+          created_by: currentUser?.name,
+        });
+      }
     }
     return ok;
   };
+
+  /** Puente Tesorería (pago aprobado) → Transacciones REAL + Centros de Costos / P&L Gerencial. */
+  const handleTreasuryInvoicesPaid = useCallback(
+    async (paidInvoices: TreasuryInvoice[], paymentDate: Date) => {
+      if (!paidInvoices.length) return;
+      const base = transactionsKvLatestRef.current ?? transactions;
+      const existingSourceIds = new Set(
+        base.map((t) => t.sourceTreasuryInvoiceId).filter(Boolean) as string[]
+      );
+      const tc = systemSettings.exchangeRateUsdToPen;
+      const createdTxs: Transaction[] = [];
+
+      for (const inv of paidInvoices) {
+        if (existingSourceIds.has(inv.id)) continue;
+        const amountPen = convertToPen(inv.amount, inv.currency, inv.exchangeRate, tc);
+        if (amountPen <= 0) continue;
+        const matchedProvider = providers.find(
+          (p) =>
+            (inv.providerRuc && p.ruc && p.ruc.trim() === inv.providerRuc.trim()) ||
+            p.name.trim().toLowerCase() === inv.providerName.trim().toLowerCase()
+        );
+        const tx: Transaction = {
+          id: generateEntityId('tx'),
+          amount: amountPen,
+          type: 'expense',
+          category: inv.category || 'Proveedores',
+          subcategory: inv.subcategory,
+          concept: inv.concept || inv.providerName,
+          description:
+            inv.description?.trim() ||
+            `Pago Tesorería · ${inv.providerName} (${inv.documentType} ${inv.documentNumber})`,
+          date: paymentDate,
+          currency: 'PEN',
+          reference: inv.documentNumber || undefined,
+          providerId: matchedProvider?.id,
+          location: inv.branchId && inv.branchId !== 'Global' ? inv.branchId : undefined,
+          area: matchedProvider?.area,
+          sourceTreasuryInvoiceId: inv.id,
+        };
+        createdTxs.push(tx);
+
+        // Ingesta silenciosa a Centros de Costos / P&L Gerencial (deduplicado en backend)
+        void ingestExpenseQuiet({
+          fecha: paymentDate,
+          monto: amountPen,
+          concepto: tx.description,
+          accountingAccount: matchedProvider?.accountingAccount,
+          location: tx.location,
+          origen_tipo: 'factura',
+          origen_id: inv.id,
+          created_by: currentUser?.name,
+        });
+      }
+
+      if (createdTxs.length > 0) {
+        await persistTransactionsNow(
+          [...createdTxs, ...base],
+          `${createdTxs.length} pago(s) sincronizado(s) a Transacciones y Estado de Resultados`
+        );
+      }
+    },
+    [transactions, providers, systemSettings.exchangeRateUsdToPen, currentUser?.name]
+  );
 
   const handleImportTransactions = async (newTransactions: Transaction[]) => {
     const ok = await persistTransactionsNow(
@@ -2804,8 +2894,50 @@ export default function App() {
                     status: 'approved' // Ya nace aprobada para pago
                 };
                 setInvoices(prev => [...prev, newInvoice]);
+
+                // Puente Compras aprobadas → Tesorería (Mesa de Pagos + Flujo de Caja PROJ)
+                const currentTreasury = treasuryInvoicesKvLatestRef.current ?? treasuryInvoices;
+                const alreadyInTreasury =
+                  currentTreasury.some((t: any) => t?.sourcePurchaseRequestId === req.id) ||
+                  (treasuryPaidHistory ?? []).some((t: any) => t?.sourcePurchaseRequestId === req.id);
+                if (!alreadyInTreasury && Number(req.amount) > 0) {
+                  const matchedProv = providers.find(
+                    (p) =>
+                      p.id === req.providerId ||
+                      p.name.trim().toLowerCase() === req.providerName.trim().toLowerCase()
+                  );
+                  const expenseCatKeys = Object.keys(config).filter(
+                    (k) => config[k] && typeof config[k] === 'object' && config[k].type === 'expense'
+                  );
+                  const matchedCategory =
+                    (matchedProv?.category &&
+                      expenseCatKeys.find(
+                        (k) => k.toLowerCase() === matchedProv.category!.trim().toLowerCase()
+                      )) ||
+                    expenseCatKeys[0] ||
+                    'Proveedores';
+                  const treasuryObligation: TreasuryInvoice = {
+                    id: `treasury-req-${req.id}`,
+                    providerName: req.providerName,
+                    providerRuc: matchedProv?.ruc || '',
+                    amount: Number(req.amount),
+                    currency: 'PEN',
+                    issueDate,
+                    dueDate,
+                    tentativePaymentDate: dueDate,
+                    category: matchedCategory,
+                    status: 'pending',
+                    branchId: req.location || 'Principal',
+                    description: `[COMPRA APROBADA] ${req.description}${commentText}`,
+                    documentType: 'Factura',
+                    documentNumber: `OC-${req.id.slice(-6).toUpperCase()}`,
+                    sourcePurchaseRequestId: req.id,
+                  };
+                  handleTreasuryInvoicesUpdate([treasuryObligation, ...currentTreasury]);
+                }
+
                 toast.success(`Solicitud aprobada por ${currentUser.name}`, {
-                    description: `Vencimiento programado para: ${format(dueDate, 'dd/MM/yyyy')}`
+                    description: `Enviada a Tesorería (vencimiento: ${format(dueDate, 'dd/MM/yyyy')}) y proyectada en Flujo de Caja.`
                 });
             }
         } else if (newStatus === 'rejected') {
@@ -3591,6 +3723,23 @@ export default function App() {
           details: `Registró ${newMovements.length} movimiento(s)`,
           count: newMovements.length,
         });
+        for (const tx of newMovements) {
+          if (tx.type === 'expense' && Number(tx.amount) > 0) {
+            void ingestExpenseQuiet({
+              fecha: tx.date,
+              monto: Number(tx.amount),
+              concepto:
+                tx.description?.trim() ||
+                [tx.category, tx.reason].filter(Boolean).join(' · ') ||
+                'Gasto caja chica',
+              accountingAccount: tx.accountingAccount,
+              location: tx.location,
+              origen_tipo: 'caja',
+              origen_id: tx.id,
+              created_by: currentUser?.name,
+            });
+          }
+        }
       }
       return ok;
     },
@@ -3996,6 +4145,9 @@ export default function App() {
                    return next;
                  });
                }}
+               onInvoicesPaid={(paidInvoices, paymentDate) => {
+                 void handleTreasuryInvoicesPaid(paidInvoices, paymentDate);
+               }}
                treasuryInvoices={treasuryInvoices}
                onUpdateTreasuryInvoices={handleTreasuryInvoicesUpdate}
                bankBalance={treasuryBankBalance}
@@ -4006,6 +4158,10 @@ export default function App() {
                onUpdateBankMovements={handleTreasuryBankMovementsUpdate}
                subscriptions={treasurySubscriptions}
                onUpdateSubscriptions={handleTreasurySubscriptionsUpdate}
+               providers={providers}
+               config={config}
+               sedesCatalog={sedesForUserForms}
+               exchangeRateUsdToPen={systemSettings.exchangeRateUsdToPen}
                sedeCount={enabledSedesForForms.length}
                userInitials={currentUser.initials}
              />
@@ -4142,6 +4298,8 @@ export default function App() {
                      onUpdateSettings={handlePersistSystemSettings}
                      invoices={invoices}
                      treasuryInvoices={mergedTreasuryForCashflow}
+                     treasurySubscriptions={treasurySubscriptions}
+                     treasuryBankMovements={treasuryBankMovements}
                      onUpsertProjectedCell={handleUpsertCashFlowCell}
                    />
                  </TabsContent>
