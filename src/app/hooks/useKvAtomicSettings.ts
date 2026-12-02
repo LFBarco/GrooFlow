@@ -4,6 +4,12 @@ import { toast } from 'sonner';
 import { repository } from '../services/repository';
 import { kvAtomicUpdate } from '../utils/kvAtomicUpdate';
 import { isKvPermissionDeniedError, markKvPermissionDenied } from '../utils/kvWriteAccess';
+import {
+  clearModuleSave,
+  markModuleSaveFailed,
+  markModuleSavePending,
+} from '../utils/moduleSaveRegistry';
+import { moduleSaveRetryDelayMs } from './useDebouncedKvSave';
 
 type Updater<T> = (prev: T) => T;
 
@@ -30,6 +36,7 @@ export function useKvAtomicSettings<T>(input: {
   const [saving, setSaving] = useState(false);
   const pendingRef = useRef<{ updater: Updater<T>; message?: string }[]>([]);
   const flushingRef = useRef(false);
+  const failuresRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const mergeRef = useRef(merge);
@@ -70,6 +77,8 @@ export function useKvAtomicSettings<T>(input: {
         merge: mergeRef.current,
         apply: (fresh) => batch.reduce((acc, p) => p.updater(acc), fresh),
       });
+      failuresRef.current = 0;
+      if (pendingRef.current.length === 0) clearModuleSave(key);
       if (mountedRef.current) {
         // Estado del servidor (incluye cambios de otros) + lo que se editó mientras guardaba.
         setSettings(pendingRef.current.reduce((acc, p) => p.updater(acc), saved));
@@ -82,19 +91,26 @@ export function useKvAtomicSettings<T>(input: {
       if (isKvPermissionDeniedError(e)) {
         markKvPermissionDenied(key);
         pendingRef.current = [];
+        failuresRef.current = 0;
+        clearModuleSave(key);
         toast.error(messagesRef.current.permissionDenied);
       } else {
-        toast.error(messagesRef.current.saveError);
+        failuresRef.current += 1;
+        markModuleSaveFailed(key);
+        // Un solo aviso por racha de fallos (antes se repetía en cada reintento).
+        if (failuresRef.current === 1) toast.error(messagesRef.current.saveError);
       }
       return false;
     } finally {
       flushingRef.current = false;
       if (mountedRef.current) setSaving(false);
-      if (pendingRef.current.length > 0 && mountedRef.current && !timerRef.current) {
+      if (pendingRef.current.length > 0 && !timerRef.current) {
+        // Tras un fallo, esperar cada vez más (5 s, 10 s, 20 s… máx. 60 s) en vez de martillar cada 400 ms.
+        const delay = failuresRef.current > 0 ? moduleSaveRetryDelayMs(failuresRef.current) : 400;
         timerRef.current = setTimeout(() => {
           timerRef.current = null;
           void flush();
-        }, 400);
+        }, delay);
       }
     }
   }, [key]);
@@ -117,13 +133,14 @@ export function useKvAtomicSettings<T>(input: {
       }
       setSettings((prev) => updater(prev));
       pendingRef.current.push({ updater, message });
+      markModuleSavePending(key);
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         void flush();
       }, 400);
     },
-    [canEdit, flush]
+    [canEdit, flush, key]
   );
 
   return { settings, loading, saving, updateSettings, flush };

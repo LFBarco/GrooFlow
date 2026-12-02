@@ -4,8 +4,8 @@ import { toast } from 'sonner';
 import type { AsistenciaSettings } from '../types/asistencia';
 import type { User } from '../types';
 import type { TurnosSettings } from '../types/turnos';
-import { api } from '../services/api';
 import { repository } from '../services/repository';
+import { useDebouncedKvSave } from './useDebouncedKvSave';
 import { useKvKeyCrossTab } from './useKvKeyCrossTab';
 import {
   TURNOS_SETTINGS_KV_KEY,
@@ -21,8 +21,12 @@ export function useTurnosModuleState(input: {
 }) {
   const [settings, setSettings] = useState<TurnosSettings>(() => mergeTurnosSettings());
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Guardado con retardo vía api.saveKey: reintenta hasta confirmar y avisa antes de F5 si queda algo pendiente.
+  const { saving, persistNow, schedule, isBusy } = useDebouncedKvSave<TurnosSettings>({
+    kvKey: TURNOS_SETTINGS_KV_KEY,
+    errorMessage: 'No se pudo guardar los turnos.',
+    permissionMessage: 'Sin permiso para guardar turnos; los cambios no se conservarán al recargar.',
+  });
   const latestRef = useRef(settings);
   const turnosRawRef = useRef<TurnosSettings | null>(null);
   const builtOnceRef = useRef(false);
@@ -82,22 +86,6 @@ export function useTurnosModuleState(input: {
     builtOnceRef.current = true;
   }, [loading, staffLen, usersLen, sedeCatalogKey, rebuildRoster]);
 
-  const persistNow = useCallback(async (next: TurnosSettings, message?: string) => {
-    setSaving(true);
-    try {
-      // api.saveKey: reintentos de red + aviso inmediato a otras pestañas (BroadcastChannel).
-      if (!(await api.saveKey(TURNOS_SETTINGS_KV_KEY, next))) throw new Error('saveKey');
-      latestRef.current = next;
-      if (message) toast.success(message);
-      return true;
-    } catch {
-      toast.error('No se pudo guardar los turnos.');
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  }, []);
-
   const updateSettings = useCallback(
     (updater: (prev: TurnosSettings) => TurnosSettings, message?: string) => {
       if (!input.canEdit) {
@@ -106,15 +94,11 @@ export function useTurnosModuleState(input: {
       }
       setSettings((prev) => {
         const next = updater(prev);
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = setTimeout(() => {
-          saveTimerRef.current = null;
-          void persistNow(next, message);
-        }, 400);
+        schedule(next, message);
         return next;
       });
     },
-    [input.canEdit, persistNow]
+    [input.canEdit, schedule]
   );
 
   const syncRoster = useCallback(() => {
@@ -131,7 +115,7 @@ export function useTurnosModuleState(input: {
       turnosRawRef.current = merged;
       setSettings(builtOnceRef.current ? rebuildRoster(merged) : merged);
     },
-    () => saving || saveTimerRef.current !== null
+    isBusy
   );
 
   return {

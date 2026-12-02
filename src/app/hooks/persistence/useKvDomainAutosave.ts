@@ -1,4 +1,5 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
+import { toast } from 'sonner';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -18,6 +19,33 @@ const PRODUCTION_USE_SQL = isProductionSqlEnabled();
 
 /** Esperas antes de reintentar un guardado fallido (red/deploy); el indicador se recupera solo. */
 const AUTOSAVE_RETRY_DELAYS_MS = [5_000, 15_000, 45_000];
+
+const readOnlyWarnedKeys = new Set<string>();
+
+/**
+ * Sin permiso de escritura el autosave no envía nada; antes era silencioso y el usuario
+ * creía haber guardado hasta que hacía F5. Avisa una vez por clave y sesión.
+ */
+export function warnReadOnlyChange(kvKey: string): void {
+  if (readOnlyWarnedKeys.has(kvKey)) return;
+  readOnlyWarnedKeys.add(kvKey);
+  toast.warning(
+    'No tienes permiso para guardar en este módulo: tus cambios no se conservarán al recargar. Pide acceso de edición al administrador.',
+    { duration: 10_000 }
+  );
+}
+
+export function resetReadOnlyWarningsForTests(): void {
+  readOnlyWarnedKeys.clear();
+}
+
+function dataSignature(data: unknown): string {
+  try {
+    return JSON.stringify(data);
+  } catch {
+    return String(Date.now());
+  }
+}
 
 type AutosaveParams<T> = Omit<Parameters<typeof autosaveKvDomain<T>>[0], 'silentError' | 'onOutcome'>;
 
@@ -43,6 +71,8 @@ function autosaveWithRetry<T>(
         onSaved();
         return;
       }
+      // 403: el servidor no guardó; antes era silencioso y el cambio se perdía al recargar.
+      if (outcome === 'denied') warnReadOnlyChange(params.kvKey);
       if (outcome !== 'failed' || index >= AUTOSAVE_RETRY_DELAYS_MS.length) return;
       timer = setTimeout(() => attempt(index + 1), AUTOSAVE_RETRY_DELAYS_MS[index]);
     });
@@ -104,12 +134,16 @@ export function useKvSqlTableAutosave<T>(options: KvSqlTableAutosaveOptions<T>):
       lastSyncedSigRef.current = null;
       return;
     }
-    if (!hydratedRef.current || !when || !canWrite) return;
-    let sig = '';
-    try {
-      sig = JSON.stringify(data);
-    } catch {
-      sig = String(Date.now());
+    if (!hydratedRef.current || !when) return;
+    const sig = dataSignature(data);
+    if (!canWrite) {
+      if (lastSyncedSigRef.current === null) lastSyncedSigRef.current = sig;
+      else if (lastSyncedSigRef.current !== sig) {
+        lastSyncedSigRef.current = sig;
+        // Cambios que llegan del servidor/otra pestaña dejan el valor en latestRef: no son del usuario.
+        if (dataSignature(refs.latestRef.current) !== sig) warnReadOnlyChange(kvKey);
+      }
+      return;
     }
     // Omitir PUT redundante justo tras la hidratación inicial (sin cambios del usuario).
     if (lastSyncedSigRef.current === null) {
@@ -176,13 +210,17 @@ export function useKvAppKeyAutosave<T>(options: KvAppKeyAutosaveOptions<T>): voi
       lastSyncedSigRef.current = null;
       return;
     }
-    if (!hydratedRef.current || !when || !canWrite) return;
+    if (!hydratedRef.current || !when) return;
     if (skipIfUndefined && data === undefined) return;
-    let sig = '';
-    try {
-      sig = JSON.stringify(data);
-    } catch {
-      sig = String(Date.now());
+    const sig = dataSignature(data);
+    if (!canWrite) {
+      if (lastSyncedSigRef.current === null) lastSyncedSigRef.current = sig;
+      else if (lastSyncedSigRef.current !== sig) {
+        lastSyncedSigRef.current = sig;
+        // Cambios que llegan del servidor/otra pestaña dejan el valor en latestRef: no son del usuario.
+        if (dataSignature(refs.latestRef.current) !== sig) warnReadOnlyChange(kvKey);
+      }
+      return;
     }
     // Omitir PUT redundante justo tras la hidratación inicial (sin cambios del usuario).
     if (lastSyncedSigRef.current === null) {
