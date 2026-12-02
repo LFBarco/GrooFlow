@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 
 import type {
   AsistenciaDailySnapshot,
@@ -13,11 +13,15 @@ import {
   formatDayKey,
 } from './asistenciaData';
 
-export function exportAsistenciaBukExcel(
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
+
+export async function exportAsistenciaBukExcel(
   rows: BukDashboardRow[],
   sedeName: string,
   dateYmd: string
-): void {
+): Promise<void> {
+  XLSX = await loadXlsx();
   const headers = [
     'Nombre',
     'Apellidos',
@@ -50,11 +54,12 @@ export function exportAsistenciaBukExcel(
   XLSX.writeFile(wb, `asistencia-buk-${sedeName}-${dateYmd}.xlsx`);
 }
 
-export function exportAsistenciaLiveExcel(
+export async function exportAsistenciaLiveExcel(
   staff: AsistenciaStaffLiveState[],
   sedeName: string,
   dateYmd: string
-): void {
+): Promise<void> {
+  XLSX = await loadXlsx();
   const headers = ['Nombre', 'Cargo', 'Sede', 'Estado', 'Hora', 'Crítico', 'RUT', 'Nota'];
 
   const data = staff.map((s) => [
@@ -91,12 +96,13 @@ function recordsInMonth(records: BukAsistenciaRecord[], monthPrefix: string): Bu
 }
 
 /** Reporte mensual RRHH: resumen diario (snapshots) + detalle Buk del mes. */
-export function exportAsistenciaMonthlyHrExcel(input: {
+export async function exportAsistenciaMonthlyHrExcel(input: {
   monthPrefix: string;
   monthLabel: string;
   snapshots: AsistenciaDailySnapshot[];
   records: BukAsistenciaRecord[];
-}): void {
+}): Promise<void> {
+  XLSX = await loadXlsx();
   const monthSnapshots = input.snapshots.filter((s) => s.dateYmd.startsWith(input.monthPrefix));
   const summaryHeaders = [
     'Fecha',

@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import * as XLSX from "xlsx";
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { Transaction } from "../../types";
 import { generatePnLReport } from "../../utils/pnlHelpers";
 import { format, startOfMonth, endOfMonth, startOfYear, isWithinInterval } from "date-fns";
@@ -33,6 +33,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Button } from "../ui/button";
 import { toast } from "sonner";
 import { useModuleSurfaces } from "../../utils/moduleSurfaces";
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 const formatMoney = (value: number | string, decimals = 2) => formatNumberEs(value, decimals);
 const formatAxisThousands = (value: number) =>
@@ -94,7 +97,8 @@ export function PnLView({ transactions, currentDate, onNextMonth, onPrevMonth }:
 
     const report = useMemo(() => generatePnLReport(filteredTransactions), [filteredTransactions]);
 
-    const exportPnLExcel = () => {
+    const exportPnLExcel = async () => {
+        XLSX = await loadXlsx();
         const rows: (string | number)[][] = [
             ['Estado de Resultados (P&L)', format(currentDate, 'MMMM yyyy', { locale: es })],
             [],

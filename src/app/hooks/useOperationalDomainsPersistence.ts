@@ -73,6 +73,8 @@ export type UseOperationalDomainsPersistenceOptions = {
   treasuryBankMovements: unknown[];
   treasuryBankMovementsRefs: KvDomainRefs<unknown[]>;
   treasuryHydratedRef: MutableRefObject<boolean>;
+  /** Movimientos bancarios: hidratación propia (carga bajo demanda en REST). */
+  treasuryBankMovementsHydratedRef?: MutableRefObject<boolean>;
   treasuryBankBalanceLoadedRef: MutableRefObject<boolean>;
 };
 
@@ -227,7 +229,7 @@ export function useOperationalDomainsPersistence(o: UseOperationalDomainsPersist
 
   useKvAppKeyAutosave({
     isDataLoaded: o.isDataLoaded,
-    hydratedRef: o.treasuryHydratedRef,
+    hydratedRef: o.treasuryBankMovementsHydratedRef ?? o.treasuryHydratedRef,
     canWrite: w('data:treasuryBankMovements'),
     kvKey: 'data:treasuryBankMovements',
     data: o.treasuryBankMovements,

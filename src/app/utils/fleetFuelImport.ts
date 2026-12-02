@@ -1,8 +1,12 @@
 import { format } from 'date-fns';
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 
 import type { FleetFuelEntry, FleetVehicle } from '../types/fleet';
 import { formatDateInputValue, parseTransactionDate } from './transactionDate';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 export const FLEET_FUEL_TEMPLATE_FILENAME = 'plantilla_combustible_flota_grooflow.xlsx';
 
@@ -167,7 +171,7 @@ export function parseFleetFuelImportRows(
   return { entries, vehicleMaxOdometer, errors, skipped };
 }
 
-export function findFleetFuelImportSheet(workbook: XLSX.WorkBook): string {
+export function findFleetFuelImportSheet(workbook: XLSXTypes.WorkBook): string {
   const preferred = workbook.SheetNames.find((n) => {
     const lower = n.toLowerCase();
     return (
@@ -187,11 +191,12 @@ export function findFleetFuelImportSheet(workbook: XLSX.WorkBook): string {
   return nonMeta ?? workbook.SheetNames[0] ?? 'Combustible';
 }
 
-export function parseFleetFuelWorkbook(
+export async function parseFleetFuelWorkbook(
   data: ArrayBuffer,
   vehicles: FleetVehicle[],
   options?: { defaultSede?: string }
-): FleetFuelImportParseResult {
+): Promise<FleetFuelImportParseResult> {
+  XLSX = await loadXlsx();
   const workbook = XLSX.read(new Uint8Array(data), { type: 'array', cellDates: true });
   const sheetName = findFleetFuelImportSheet(workbook);
   const worksheet = workbook.Sheets[sheetName];
@@ -215,10 +220,11 @@ export function parseFleetFuelWorkbook(
   return parseFleetFuelImportRows(rows, vehicles, options);
 }
 
-export function downloadFleetFuelImportTemplate(
+export async function downloadFleetFuelImportTemplate(
   vehicles: FleetVehicle[],
   sedes: string[] = []
-): void {
+): Promise<void> {
+  XLSX = await loadXlsx();
   const sampleVehicle = vehicles[0];
   const sampleDate = format(new Date(), 'yyyy-MM-dd');
   const sampleRows = sampleVehicle

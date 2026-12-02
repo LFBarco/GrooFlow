@@ -9,6 +9,8 @@ export type DashboardChartTheme = {
   PROFIT: string;
   PROJECTION: string;
   WARNING: string;
+  /** Ámbar (alias de WARNING): lo usa AnalyticsDashboard y antes quedaba undefined. */
+  AMBER: string;
   PURPLE: string;
   BLUE: string;
   axisTick: string;
@@ -51,6 +53,7 @@ export function getDashboardChartTheme(isDark: boolean): DashboardChartTheme {
     PROFIT: c.profit,
     PROJECTION: c.projection,
     WARNING: c.warning,
+    AMBER: c.warning,
     PURPLE: c.violet,
     BLUE: c.blue,
     axisTick: s.axisTick,

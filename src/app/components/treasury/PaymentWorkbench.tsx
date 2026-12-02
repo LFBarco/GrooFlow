@@ -13,10 +13,13 @@ import { clsx } from 'clsx';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { formatCurrencyEs, formatPercentEs } from '../../utils/numberFormat';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { toast } from 'sonner';
 
 import { TableSkeletonRows } from '../ui/table-skeleton';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 interface PaymentWorkbenchProps {
   invoices: Invoice[];
@@ -91,7 +94,8 @@ export const PaymentWorkbench: React.FC<PaymentWorkbenchProps> = ({
     [pendingInvoices, selectedIds]
   );
 
-  const exportPaymentsExcel = (filename: string, sheetName: string) => {
+  const exportPaymentsExcel = async (filename: string, sheetName: string) => {
+    XLSX = await loadXlsx();
     const rows = selectedInvoices.length > 0 ? selectedInvoices : pendingInvoices;
     if (rows.length === 0) {
       toast.error('No hay pagos para exportar.');

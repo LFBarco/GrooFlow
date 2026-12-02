@@ -16,6 +16,7 @@ import { appAlert, appConfirm } from '../ui/app-dialog';
 import { toast } from "sonner";
 
 import { TableSkeletonRows } from "../ui/table-skeleton";
+import { loadXlsx } from "../../utils/loadXlsx";
 
 interface RecentTransactionsProps {
   transactions: Transaction[];
@@ -160,7 +161,7 @@ export function RecentTransactions({ transactions, bankAccounts = [], isLoading 
       t.reference || '',
     ]);
     // xlsx (~424 KB) se descarga solo al exportar, no al abrir el dashboard.
-    const XLSX = await import('xlsx');
+    const XLSX = await loadXlsx();
     const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Transacciones');

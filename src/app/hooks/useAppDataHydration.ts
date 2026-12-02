@@ -1046,6 +1046,7 @@ export function useAppDataHydration(deps: AppHydrationDeps): void {
 
           if (treasuryFetchFailed) {
             deps.treasuryHydratedFromKvRef.current = false;
+            deps.treasuryBankMovementsHydratedFromKvRef.current = false;
             deps.treasuryBankBalanceLoadedFromKvRef.current = false;
             toast.error(
               'No se pudo leer Tesorería desde la nube. Se detuvo el autoguardado para no perder datos.'
@@ -1059,6 +1060,7 @@ export function useAppDataHydration(deps: AppHydrationDeps): void {
             !Object.prototype.hasOwnProperty.call(data, 'data:treasuryBankMovements')
           ) {
             deps.treasuryHydratedFromKvRef.current = false;
+            deps.treasuryBankMovementsHydratedFromKvRef.current = false;
             deps.treasuryBankBalanceLoadedFromKvRef.current = false;
           } else if (allowTreasuryRemote) {
             const sessionUserId = sessionEffective?.user?.id ?? null;
@@ -1129,6 +1131,9 @@ export function useAppDataHydration(deps: AppHydrationDeps): void {
             deps.treasurySubscriptionsKvLatestRef.current = subList;
             deps.setTreasurySubscriptions(subList);
 
+            // En REST los movimientos bancarios se cargan al abrir Tesorería (useDeferredKvDomain):
+            // si no vinieron en el arranque no se tocan (evita pisar el servidor con una lista vacía).
+            if (Object.prototype.hasOwnProperty.call(data, 'data:treasuryBankMovements') || backend !== 'rest') {
             const rawMov = data['data:treasuryBankMovements'];
             const kvMovList = Array.isArray(rawMov) ? rawMov : [];
             const movListRaw = PRODUCTION_USE_SQL
@@ -1143,6 +1148,8 @@ export function useAppDataHydration(deps: AppHydrationDeps): void {
             const movList = normalizeTreasuryBankMovements(movListRaw);
             deps.treasuryBankMovementsKvLatestRef.current = movList;
             deps.setTreasuryBankMovements(movList);
+            deps.treasuryBankMovementsHydratedFromKvRef.current = true;
+            }
 
             deps.treasuryHydratedFromKvRef.current = true;
           }

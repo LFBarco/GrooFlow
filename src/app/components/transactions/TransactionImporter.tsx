@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { Transaction, TransactionType, type Provider, type BankAccountConfig } from '../../types';
 import { FileUp, AlertCircle, CheckCircle, Download, Lock } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -13,6 +14,9 @@ import {
   getPrimaryBankAccount,
   resolveBankAccount,
 } from '../../utils/bankAccounts';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 interface TransactionImporterProps {
   onImport: (transactions: Transaction[]) => void;
@@ -93,7 +97,8 @@ export function TransactionImporter({
       ? formatBankAccountLabel(bankAccounts[0])
       : '';
 
-  const downloadTemplate = () => {
+  const downloadTemplate = async () => {
+    XLSX = await loadXlsx();
     const transactionRows = (catalogRows.length > 0
       ? catalogRows
       : [
@@ -181,7 +186,7 @@ export function TransactionImporter({
     XLSX.writeFile(wb, `plantilla_transacciones_grooflow_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
-  const processListSheet = (worksheet: XLSX.WorkSheet): Transaction[] => {
+  const processListSheet = (worksheet: XLSXTypes.WorkSheet): Transaction[] => {
     const rows = XLSX.utils.sheet_to_json(worksheet) as Record<string, unknown>[];
     const errors: string[] = [];
     const mapped: Transaction[] = [];
@@ -329,6 +334,7 @@ export function TransactionImporter({
   };
 
   const processFile = async (file: File) => {
+    XLSX = await loadXlsx();
     if (!canManageHistoricalImport) {
       setError('No tienes permiso para importar transacciones. Pide que te asignen el módulo Transacciones en el menú.');
       return;

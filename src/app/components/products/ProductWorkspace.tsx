@@ -21,7 +21,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import type { Product, ProductLotRow, ProductStatus, Provider } from '../../types';
 import type { SupplierProductsSettings } from '../../types/supplierProducts';
 import { formatCurrencyEs } from '../../utils/numberFormat';
@@ -54,6 +54,9 @@ import { defaultProductCatalog } from '../../utils/productCatalog';
 import { round2 } from './productDraftUtils';
 import { ProductSupplierOffersPanel } from './ProductSupplierOffersPanel';
 import { appConfirm } from '../ui/app-dialog';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 const PAGE_SIZE = 10;
 
@@ -285,7 +288,8 @@ export function ProductWorkspace(props: ProductWorkspaceProps) {
     toast.success('Valores aplicados a la pestaña Precios');
   }, [calcSuggested, calcTaxVenta, patchDraft]);
 
-  const exportKardexCsv = useCallback(() => {
+  const exportKardexCsv = useCallback(async () => {
+    XLSX = await loadXlsx();
     const rows = ex.kardex ?? [];
     const header = ['Fecha', 'Documento', 'Tipo', 'Almacén', 'Stock ini', 'Entrada', 'Salida', 'Stock fin', 'Lote'];
     const body = rows.map((r) => [

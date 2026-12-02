@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo, useEffect } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import {
     ChartOfAccountEntry,
     Provider,
@@ -54,6 +54,9 @@ import { fetchSunatRucData, lookupRucInDbOrSunat } from '../../utils/sunatRucApi
 import { useServerPagedList } from '../../hooks/useServerPagedList';
 import { deleteServerListItems, fetchServerListPage } from '../../utils/listsApi';
 import { appConfirm } from '../ui/app-dialog';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 interface ProviderManagerProps {
     providers: Provider[];
@@ -449,7 +452,8 @@ export function ProviderManager({
 
     // --- Lógica Principal (Importación, Guardado, etc) ---
 
-    const handleDownloadTemplate = () => {
+    const handleDownloadTemplate = async () => {
+        XLSX = await loadXlsx();
         const sampleCat = providerCategories[0] ?? 'Otros';
         const sampleArea = areas[0] ?? 'Administración';
         const firstExpenseConcept = templateSampleExpenseConcept;
@@ -609,7 +613,8 @@ export function ProviderManager({
         toast.success('Plantilla descargada (Proveedores + Instrucciones, v2)');
     };
 
-    const exportProvidersExcel = () => {
+    const exportProvidersExcel = async () => {
+        XLSX = await loadXlsx();
         if (safeProviders.length === 0) {
             toast.error('No hay proveedores para exportar.');
             return;
@@ -664,6 +669,7 @@ export function ProviderManager({
         const reader = new FileReader();
         reader.onload = (e) => {
             void (async () => {
+            XLSX = await loadXlsx();
             try {
                 const data = new Uint8Array(e.target?.result as ArrayBuffer);
                 const workbook = XLSX.read(data, { type: 'array' });

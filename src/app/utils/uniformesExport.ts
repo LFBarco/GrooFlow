@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 
 import type { UniformDeliveryRecord } from '../types/uniformes';
 import {
@@ -8,11 +8,15 @@ import {
 } from '../types/uniformes';
 import { countItemsInRecord } from './uniformesData';
 
-export function exportUniformesExcel(
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
+
+export async function exportUniformesExcel(
   records: UniformDeliveryRecord[],
   dateFrom: string,
   dateTo: string
-): void {
+): Promise<void> {
+  XLSX = await loadXlsx();
   const headers = [
     'Fecha',
     'Colaborador',

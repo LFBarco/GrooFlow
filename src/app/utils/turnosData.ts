@@ -9,6 +9,7 @@ import type {
   TurnosSettings,
   TurnosStaffingGap,
 } from '../types/turnos';
+import type { AsistenciaStaffMember } from '../types/asistencia';
 import { toDateKey } from './turnosCalendar';
 import { buildRosterFromSources } from './turnosRosterFromOrganigrama';
 

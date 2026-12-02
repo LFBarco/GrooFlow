@@ -1,20 +1,25 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 import { format } from 'date-fns';
 
 import type { PostgradosBoard, PostgradosPlanning } from '../types/postgrados';
 import { PRACTICA_ESTADO_LABEL } from '../types/postgrados';
 
-function download(wb: XLSX.WorkBook, name: string): void {
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
+
+function download(wb: XLSXTypes.WorkBook, name: string): void {
   XLSX.writeFile(wb, name, { compression: true });
 }
 
-function sheet(headers: string[], rows: Array<Array<string | number | null>>, widths?: number[]): XLSX.WorkSheet {
+function sheet(headers: string[], rows: Array<Array<string | number | null>>, widths?: number[]): XLSXTypes.WorkSheet {
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   ws['!cols'] = headers.map((h, i) => ({ wch: widths?.[i] ?? Math.max(12, h.length + 2) }));
   return ws;
 }
 
-export function exportPostgradosPlanExcel(board: PostgradosBoard, planning?: PostgradosPlanning | null): void {
+export async function exportPostgradosPlanExcel(board: PostgradosBoard, planning?: PostgradosPlanning | null): Promise<void> {
+  XLSX = await loadXlsx();
   const wb = XLSX.utils.book_new();
 
   XLSX.utils.book_append_sheet(

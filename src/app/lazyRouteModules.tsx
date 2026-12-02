@@ -1,4 +1,4 @@
-import { lazy, type ComponentType } from 'react';
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 
 import type { ViewType } from './routes';
 
@@ -61,6 +61,10 @@ const loadCashFlowChart = named(() => import('./components/dashboard/CashFlowCha
 const loadRecentTransactions = named(
   () => import('./components/dashboard/RecentTransactions'),
   'RecentTransactions'
+);
+const loadTransactionsView = named(
+  () => import('./components/transactions/TransactionsView'),
+  'TransactionsView'
 );
 const loadTransactionForm = named(() => import('./components/transactions/TransactionForm'), 'TransactionForm');
 const loadTransactionImporter = named(
@@ -155,6 +159,10 @@ export const DayOpsBoard = lazy(loadDayOpsBoard);
 export const CashFlowChart = lazy(loadCashFlowChart);
 export const RecentTransactions = lazy(loadRecentTransactions);
 export const TransactionForm = lazy(loadTransactionForm);
+/** Vista Transacciones con sus filtros y diálogos (props tipadas). */
+export const TransactionsView = lazy(loadTransactionsView) as unknown as LazyExoticComponent<
+  (typeof import('./components/transactions/TransactionsView'))['TransactionsView']
+>;
 export const TransactionImporter = lazy(loadTransactionImporter);
 export const PnLView = lazy(loadPnLView);
 export const MgrPnlModule = lazy(loadMgrPnlModule);
@@ -202,7 +210,7 @@ const VIEW_LOADERS: Record<ViewType, Array<() => Promise<unknown>>> = {
   alerts: [loadAlertsCenter],
   analytics: [loadAnalyticsDashboard],
   treasury: [loadTreasuryModule],
-  transactions: [loadTransactionForm, loadRecentTransactions, loadTransactionImporter],
+  transactions: [loadTransactionsView],
   cashflow: [loadCashFlowGrid, loadSmartCashFlowSimulation],
   pnl: [loadPnLView],
   mgrPnl: [loadMgrPnlModule],

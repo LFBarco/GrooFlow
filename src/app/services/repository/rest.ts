@@ -379,7 +379,10 @@ export const resourceRevisions = new Map<string, string>();
 
 class RestKVRepository implements IKVRepository {
   async getMany(keys: string[]): Promise<Record<string, unknown>> {
-    const data = await restFetch<{ values?: Record<string, unknown>; revisions?: Record<string, string> }>('/bootstrap');
+    // Pedir solo las claves necesarias: el resto (RRHH, Turnos, snapshots de asistencia…) lo
+    // carga cada módulo al abrirse, en vez de viajar en cada arranque.
+    const query = keys.length > 0 ? `?keys=${encodeURIComponent(keys.join(','))}` : '';
+    const data = await restFetch<{ values?: Record<string, unknown>; revisions?: Record<string, string> }>(`/bootstrap${query}`);
     for (const [key, revision] of Object.entries(data.revisions ?? {})) resourceRevisions.set(key, revision);
     const values = data.values && typeof data.values === 'object' ? data.values : {};
     const out: Record<string, unknown> = {};

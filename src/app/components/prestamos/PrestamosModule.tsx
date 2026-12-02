@@ -20,7 +20,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { PrestamosDashboard } from './PrestamosDashboard';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { toast } from 'sonner';
 
 import type {
@@ -82,6 +82,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
 import { Textarea } from '../ui/textarea';
 import { Badge } from '../ui/badge';
 import { Switch } from '../ui/switch';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 type Props = {
   canAdd?: boolean;
@@ -1183,7 +1186,8 @@ export function PrestamosModule({
     }
   };
 
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    XLSX = await loadXlsx();
     const creditosRows = items.map((p) => ({
       'NRO CREDITO': p.nroCredito,
       ESTADO: p.estado,

@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 
 import type { ConfigStructure } from '../data/initialData';
 import {
@@ -9,6 +9,9 @@ import {
   type LayerVisibility,
   type TripleLayerDailyMatrix,
 } from './tripleLayerCashFlow';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 export type CashFlowCsvExportInput = {
   filename: string;
@@ -22,7 +25,8 @@ export type CashFlowCsvExportInput = {
 };
 
 /** Descarga la matriz diaria como Excel (.xlsx). */
-export function downloadCashFlowCsv(input: CashFlowCsvExportInput): void {
+export async function downloadCashFlowCsv(input: CashFlowCsvExportInput): Promise<void> {
+  XLSX = await loadXlsx();
   const { filename, columns, matrixDaily, visibility, config, today, endBalances, initialBalance } =
     input;
 

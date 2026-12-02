@@ -77,6 +77,10 @@ export function useRestKvPollingSync(
           const remoteRev = remoteRevs[key];
           if (typeof remoteRev !== 'string' || remoteRev === '') continue;
           const localRev = resourceRevisions.get(key);
+          // Sin revisión local = la clave no se cargó en esta sesión (sin permiso, o módulo
+          // diferido aún no abierto). Descargarla aquí solo para descartarla gastaba ancho de
+          // banda en cada ciclo; se sincroniza en cuanto su módulo la carga.
+          if (localRev === undefined) continue;
           if (localRev !== remoteRev) {
             changedKeys.push(key);
           }

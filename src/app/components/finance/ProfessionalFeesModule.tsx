@@ -51,10 +51,14 @@ import { es } from 'date-fns/locale';
 import { toast } from 'sonner';
 import { Provider } from '../../types';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table';
+import { TableSkeletonRows } from '../../components/ui/table-skeleton';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, CartesianGrid, AreaChart, Area, LineChart, Line } from 'recharts';
-import { read, utils, writeFile } from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { formatCurrencyEs, formatNumberEs } from '../../utils/numberFormat';
 import { ChartEmptyState, seriesHasValues } from '../ui/ChartEmptyState';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 interface FeeReceipt {
   id: string;
@@ -471,7 +475,8 @@ export const ProfessionalFeesModule: React.FC<ProfessionalFeesModuleProps> = ({
     }
   };
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
+    XLSX = await loadXlsx();
     // Headers based on A-R columns requested
     const headers = [
       "Fecha de Emisión",                                      // Col A
@@ -515,9 +520,9 @@ export const ProfessionalFeesModule: React.FC<ProfessionalFeesModuleProps> = ({
       "1380.00"
     ];
 
-    const wb = utils.book_new();
-    utils.book_append_sheet(wb, utils.aoa_to_sheet([headers, exampleRow]), 'Plantilla RxH');
-    writeFile(wb, 'plantilla_carga_masiva_rxh.xlsx');
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([headers, exampleRow]), 'Plantilla RxH');
+    XLSX.writeFile(wb, 'plantilla_carga_masiva_rxh.xlsx');
     toast.success("Plantilla Excel descargada");
   };
 
@@ -538,6 +543,7 @@ export const ProfessionalFeesModule: React.FC<ProfessionalFeesModuleProps> = ({
   };
 
   const handleProcessUpload = async () => {
+    XLSX = await loadXlsx();
     setIsProcessing(true);
     let processedCount = 0;
     let ignoredCount = 0;
@@ -546,13 +552,13 @@ export const ProfessionalFeesModule: React.FC<ProfessionalFeesModuleProps> = ({
     try {
       for (const file of files) {
         const arrayBuffer = await file.arrayBuffer();
-        const workbook = read(arrayBuffer);
+        const workbook = XLSX.read(arrayBuffer);
         const firstSheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[firstSheetName];
         
         // Convert to JSON with headers
         // raw: false forces everything to string which is safer for RUCs like "0123" not becoming 123
-        const jsonData = utils.sheet_to_json<any>(worksheet, { raw: false });
+        const jsonData = XLSX.utils.sheet_to_json<any>(worksheet, { raw: false });
 
         for (const row of jsonData) {
           // 1. Get RUC and Receipt Number
@@ -643,7 +649,8 @@ export const ProfessionalFeesModule: React.FC<ProfessionalFeesModuleProps> = ({
     }
   };
 
-  const exportReceiptsExcel = () => {
+  const exportReceiptsExcel = async () => {
+    XLSX = await loadXlsx();
     if (receipts.length === 0) {
       toast.error('No hay recibos por honorarios para exportar.');
       return;
@@ -676,10 +683,10 @@ export const ProfessionalFeesModule: React.FC<ProfessionalFeesModuleProps> = ({
       r.paymentStatus === 'paid' ? 'Pagado' : r.paymentStatus === 'pending' ? 'Pendiente' : 'Anulado',
       r.observations || '',
     ]);
-    const ws = utils.aoa_to_sheet([headers, ...rows]);
-    const wb = utils.book_new();
-    utils.book_append_sheet(wb, ws, 'RecibosRxH');
-    writeFile(wb, `recibos_rxh_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'RecibosRxH');
+    XLSX.writeFile(wb, `recibos_rxh_${new Date().toISOString().slice(0, 10)}.xlsx`);
     toast.success(`Recibos exportados (${receipts.length} registros)`);
   };
 

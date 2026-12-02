@@ -1,5 +1,8 @@
 import { Invoice } from '../components/treasury/types';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 // Helper to safely get text content from XML, handling namespaces
 const getTagValue = (doc: Document, tags: string[]): string => {
@@ -110,7 +113,8 @@ const parseInvoiceXML = async (file: File): Promise<Invoice> => {
 const parseInvoiceExcel = async (file: File): Promise<Invoice[]> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
+      XLSX = await loadXlsx();
       try {
         const data = e.target?.result;
         if (!data) throw new Error("Archivo vacío");

@@ -14,7 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import type { Product, Provider, SystemSettings } from '../../types';
 import { formatCurrencyEs } from '../../utils/numberFormat';
 import { Badge } from '../ui/badge';
@@ -46,6 +46,9 @@ import { useSupplierProductsState } from '../../hooks/useSupplierProductsState';
 import { TableSkeletonRows } from '../ui/table-skeleton';
 import { getProductCatalog } from '../../utils/productCatalog';
 import { appAlert, appConfirm } from '../ui/app-dialog';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 const PAGE_SIZE = 10;
 
@@ -251,7 +254,8 @@ export function ProductModule({
     setSelectedIds(new Set());
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    XLSX = await loadXlsx();
     const header = [
       'Cod. de sistema',
       'Cod. de barras',

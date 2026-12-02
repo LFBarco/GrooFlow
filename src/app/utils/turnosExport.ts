@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 
@@ -7,6 +7,9 @@ import { TURNO_SHIFT_SHORT } from '../types/turnos';
 import { assignmentForCell } from './turnosData';
 import { toDateKey, weekRangeLabel } from './turnosCalendar';
 import { printHtmlDocument } from './printHtml';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 function shiftLabel(
   settings: TurnosSettings,
@@ -24,13 +27,14 @@ function shiftLabel(
   return extras.length ? `${base} (${extras.join('; ')})` : base;
 }
 
-export function exportTurnosWeekExcel(input: {
+export async function exportTurnosWeekExcel(input: {
   settings: TurnosSettings;
   roster: TurnosRosterEntry[];
   weekDays: Date[];
   workSede: string;
   anchor: Date;
-}): void {
+}): Promise<void> {
+  XLSX = await loadXlsx();
   const dateKeys = input.weekDays.map(toDateKey);
   const headers = ['Personal', 'Cargo', 'Área', 'Sede', ...dateKeys];
   const rows = input.roster.map((staff) => [

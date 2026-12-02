@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { format } from 'date-fns';
 import { Download, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,6 +17,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 type Props = {
   settings: CashbackSettings;
@@ -55,7 +58,8 @@ export function CashbackJournalPanel({ settings, chartOfAccounts, accounting }: 
   );
   const withLines = bundles.filter((b) => b.lines.length > 0).length;
 
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    XLSX = await loadXlsx();
     const rows = flattenJournalsToExportRows(bundles.filter((b) => b.lines.length > 0));
     if (rows.length === 0) {
       toast.error('No hay líneas para exportar (revisa periodo y cuentas configuradas).');

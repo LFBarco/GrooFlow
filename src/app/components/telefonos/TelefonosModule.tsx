@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import {
   AlertTriangle,
   Bot,
@@ -45,6 +45,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { cn } from '../ui/utils';
 import { TelefonoDialog } from './TelefonoDialog';
 import { TelefonosImportDialog } from './TelefonosImportDialog';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 const TIPO_BADGE: Record<TelefonoTipo, string> = {
   persona: 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200',
@@ -110,7 +113,8 @@ export function TelefonosModule() {
     });
   }, [items, q, tipo, sede, estado]);
 
-  const exportExcel = () => {
+  const exportExcel = async () => {
+    XLSX = await loadXlsx();
     const rows = filtered.map((t) => ({
       Número: t.numero,
       Tipo: TELEFONO_TIPO_LABEL[t.tipo],

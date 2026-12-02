@@ -3,7 +3,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { DataTablePaginationBar } from '../data-table/ClientDataTable';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import {
   Package,
   CheckCircle2,
@@ -134,6 +134,9 @@ function formatCompactCurrency(value: number): string {
 }
 
 import { TableSkeletonRows } from '../ui/table-skeleton';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 export interface InventoryModuleProps {
   dataset: InventoryDataset;
@@ -378,9 +381,10 @@ export function InventoryModule({
   }, [
     search,
     sedeFilter,
-    catFilter,
+    categoryFilter,
     statusFilter,
-    originFilter,
+    consignmentFilter,
+    accountingFilter,
     floorFilter,
     roomFilter,
     locationDetailFilter,
@@ -472,7 +476,8 @@ export function InventoryModule({
     setEquipmentDialog(applyGeneratedCode(draft));
   };
 
-  const exportEquipmentExcel = () => {
+  const exportEquipmentExcel = async () => {
+    XLSX = await loadXlsx();
     if (filteredEquipment.length === 0) {
       toast.error('No hay equipos para exportar.');
       return;

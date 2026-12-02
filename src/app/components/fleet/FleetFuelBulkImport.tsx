@@ -53,7 +53,7 @@ export function FleetFuelBulkImport({
     setBusy(true);
     try {
       const buffer = await file.arrayBuffer();
-      const result = parseFleetFuelWorkbook(buffer, dataset.vehicles, {
+      const result = await parseFleetFuelWorkbook(buffer, dataset.vehicles, {
         defaultSede: defaultHomeBase,
       });
 

@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 
 import type { WorkplaceAccidentRecord } from '../types/accidentes';
 import {
@@ -10,11 +10,15 @@ import {
   ACCIDENT_WORKFLOW_LABELS,
 } from '../types/accidentes';
 
-export function exportAccidentesExcel(
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
+
+export async function exportAccidentesExcel(
   records: WorkplaceAccidentRecord[],
   dateFrom: string,
   dateTo: string
-): void {
+): Promise<void> {
+  XLSX = await loadXlsx();
   const headers = [
     'Fecha',
     'Hora',

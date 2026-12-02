@@ -85,7 +85,7 @@ import { Textarea } from '../ui/textarea';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { DataTablePaginationBar } from '../data-table/ClientDataTable';
 import { toast } from 'sonner';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import {
   FleetChecklistConfigurator,
   FleetInspectionsGlobalTable,
@@ -100,6 +100,9 @@ import { applyFleetDatasetChange, type FleetPersistFn } from '../../utils/fleetP
 import { useModuleSurfaces } from '../../utils/moduleSurfaces';
 import { ChartEmptyState, seriesHasValues } from '../ui/ChartEmptyState';
 import { appAlert, appConfirm } from '../ui/app-dialog';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 const PIE_COLORS = ['#22c55e', '#3b82f6', '#f59e0b', '#64748b'];
 
@@ -1682,7 +1685,8 @@ function FleetReportsSection({ dataset }: { dataset: FleetDataset }) {
 }
 
 function FleetExportCsv({ dataset }: { dataset: FleetDataset }) {
-  const run = () => {
+  const run = async () => {
+    XLSX = await loadXlsx();
     const rows: (string | number)[][] = [['Tipo', 'Vehículo', 'Campo', 'Valor']];
     for (const v of dataset.vehicles) {
       rows.push(['VEHICULO', v.plate, 'marca', v.brand]);

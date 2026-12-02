@@ -121,6 +121,8 @@ export type AppHydrationDeps = {
   inventoryKvCooldownUntilRef: MutableRefObject<number>;
   inventoryKvLatestRef: MutableRefObject<InventoryDataset>;
   treasuryHydratedFromKvRef: MutableRefObject<boolean>;
+  /** Movimientos bancarios: hidratación propia (se cargan bajo demanda en REST). */
+  treasuryBankMovementsHydratedFromKvRef: MutableRefObject<boolean>;
   skipTreasuryHydrateRef: MutableRefObject<boolean>;
   treasuryKvCooldownUntilRef: MutableRefObject<number>;
   treasuryInvoicesKvLatestRef: MutableRefObject<unknown[]>;

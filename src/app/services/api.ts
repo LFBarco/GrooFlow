@@ -181,6 +181,15 @@ const KV_GET_WITH_STATUS_KEYS = new Set([
   'data:treasuryBankMovements',
 ]);
 
+/**
+ * Dominios pesados que en REST no viajan en el arranque: se cargan al abrir su módulo
+ * (useDeferredKvDomain). data:reconciliation ya no está en ALL_KEYS: lo carga su propio hook.
+ */
+export const DEFERRED_REST_KV_KEYS: ReadonlySet<string> = new Set([
+  'data:inventory',
+  'data:treasuryBankMovements',
+]);
+
 const ALL_KEYS: Array<keyof InitialDataKeys> = [
   'settings:config',
   'settings:system',
@@ -207,7 +216,6 @@ const ALL_KEYS: Array<keyof InitialDataKeys> = [
   'data:treasuryBankMovements',
   'data:fleet',
   'data:inventory',
-  'data:reconciliation',
 ];
 
 // ─── api object ───────────────────────────────────────────────
@@ -244,7 +252,9 @@ export const api = {
 
     if (backend === 'rest' && typeof kv.getMany === 'function') {
       try {
-        const values = await kv.getMany(ALL_KEYS as string[]);
+        const values = await kv.getMany(
+          (ALL_KEYS as string[]).filter((key) => !DEFERRED_REST_KV_KEYS.has(key))
+        );
         const arrayFallback = new Set([
           'data:users',
           'data:providers',
@@ -276,7 +286,7 @@ export const api = {
     }
 
     await Promise.all(
-      ALL_KEYS.map(async (key) => {
+      ALL_KEYS.filter((key) => backend !== 'rest' || !DEFERRED_REST_KV_KEYS.has(key)).map(async (key) => {
         if (KV_GET_WITH_STATUS_KEYS.has(key) && typeof kv.getWithStatus === 'function') {
           const { ok, value } = await kv.getWithStatus<unknown>(key);
           if (ok) {

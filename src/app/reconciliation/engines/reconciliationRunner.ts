@@ -55,7 +55,7 @@ export async function importReconciliationFile(
   onProgress?.('Leyendo archivo…', 10);
   await yieldToMain();
 
-  const rows = readSpreadsheetRows(buffer);
+  const rows = await readSpreadsheetRows(buffer);
   onProgress?.('Parseando filas…', 30);
   await yieldToMain();
 

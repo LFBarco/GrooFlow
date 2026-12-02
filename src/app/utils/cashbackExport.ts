@@ -1,4 +1,5 @@
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 
 import type {
   CashbackInvoice,
@@ -8,22 +9,26 @@ import type {
 } from '../types/cashback';
 import { CASHBACK_STATE_LABEL, cashbackNetEffect, categoryLabel } from './cashbackRules';
 
-function download(wb: XLSX.WorkBook, name: string): void {
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
+
+function download(wb: XLSXTypes.WorkBook, name: string): void {
   XLSX.writeFile(wb, name, { compression: true });
 }
 
-function sheet(headers: string[], rows: Array<Array<string | number | null>>, widths?: number[]): XLSX.WorkSheet {
+function sheet(headers: string[], rows: Array<Array<string | number | null>>, widths?: number[]): XLSXTypes.WorkSheet {
   const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   ws['!cols'] = headers.map((h, i) => ({ wch: widths?.[i] ?? Math.max(12, h.length + 2) }));
   return ws;
 }
 
 /** Detalle de facturas: sirve como base para el registro de compras del contador. */
-export function exportCashbackInvoicesExcel(
+export async function exportCashbackInvoicesExcel(
   invoices: CashbackInvoice[],
   settings: CashbackSettings,
   fileLabel: string
-): void {
+): Promise<void> {
+  XLSX = await loadXlsx();
   const headers = [
     'Periodo', 'Fecha emisión', 'Tipo', 'Serie', 'Número', 'RUC emisor', 'Razón social emisor',
     'RUC adquirente', 'Base imponible', 'IGV', 'Op. exonerada', 'Op. inafecta', 'Total', 'Categoría', 'Motivo', 'Colaborador',
@@ -45,7 +50,8 @@ export function exportCashbackInvoicesExcel(
   download(wb, `cashback_facturas_${fileLabel}.xlsx`);
 }
 
-export function exportCashbackLiquidationExcel(liq: CashbackLiquidation): void {
+export async function exportCashbackLiquidationExcel(liq: CashbackLiquidation): Promise<void> {
+  XLSX = await loadXlsx();
   const lines = liq.lineas ?? [];
   const headers = ['Colaborador', 'Documento', 'Sede', 'Facturas', 'Total compras', 'IGV sustentado', 'Monto a pagar'];
   const withEssalud = liq.tratamiento === 'remuneracion';
@@ -78,7 +84,8 @@ export function exportCashbackLiquidationExcel(liq: CashbackLiquidation): void {
   download(wb, `cashback_liquidacion_${liq.id}_${liq.periodo}.xlsx`);
 }
 
-export function exportCashbackReportExcel(report: CashbackReport, rangeLabel: string): void {
+export async function exportCashbackReportExcel(report: CashbackReport, rangeLabel: string): Promise<void> {
+  XLSX = await loadXlsx();
   const s = report.settings;
   const wb = XLSX.utils.book_new();
   const monthly = report.monthly.map((m) => {

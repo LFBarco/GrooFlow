@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { FileSpreadsheet, Loader2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -8,6 +8,9 @@ import { importTelefonos } from '../../utils/telefonosApi';
 import { detectImportColumns, findHeaderRow, formatPhone, rowsFromMatrix } from '../../utils/telefonosRules';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 type Props = {
   open: boolean;
@@ -43,6 +46,7 @@ export function TelefonosImportDialog({ open, onOpenChange, onImported }: Props)
   };
 
   const onFile = async (file: File) => {
+    XLSX = await loadXlsx();
     reset();
     setFileName(file.name);
     try {

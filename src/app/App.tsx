@@ -99,6 +99,7 @@ import {
   RouteLoader,
   TransactionForm,
   TransactionImporter,
+  TransactionsView,
   TreasuryModule,
   UserManager,
   MenuConfigPage,
@@ -138,7 +139,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Input } from "./components/ui/input";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./components/ui/dialog";
-import { api, setKvSessionFatalHandler, repository } from "./services/api";
+import { api, DEFERRED_REST_KV_KEYS, setKvSessionFatalHandler, repository } from "./services/api";
 import { getGrooflowBackend, isRestBackend, isSupabaseBackend } from "./config/backend";
 import { getGrooflowToken } from "./services/repository/apiBase";
 import { isLocalDemoSessionActive } from "./config/demoLogin";
@@ -293,6 +294,10 @@ import { useAlertReadPersistence } from "./hooks/useAlertReadPersistence";
 import { useSqlRetryProcessor } from "./hooks/useSqlRetryProcessor";
 import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { useUnsavedWorkGuard } from "./hooks/useUnsavedWorkGuard";
+import { useProviderTaxonomyActions } from "./hooks/useProviderTaxonomyActions";
+import { useDeferredKvDomain } from "./hooks/useDeferredKvDomain";
+import { useTreasuryDomain } from "./hooks/useTreasuryDomain";
+import { useAppKvRefs } from "./hooks/useAppKvRefs";
 import {
   applyPettyCashMetaRemoteUpdate,
   usePettyCashMetaPersistence,
@@ -380,11 +385,6 @@ export default function App() {
   );
 
   // Treasury global state (persisted)
-  const [treasuryInvoices, setTreasuryInvoices] = useState<any[]>([]);
-  const [treasuryBankBalance, setTreasuryBankBalance] = useState<number | undefined>(undefined);
-  const [treasuryPaidHistory, setTreasuryPaidHistory] = useState<any[]>([]);
-  const [treasurySubscriptions, setTreasurySubscriptions] = useState<TreasurySubscription[]>([]);
-  const [treasuryBankMovements, setTreasuryBankMovements] = useState<BankMovement[]>([]);
   const location = useLocation();
   const navigate = useNavigate();
   const urlView = pathToView(location.pathname);
@@ -416,166 +416,112 @@ export default function App() {
   );
   /** En Supabase: solo true tras leer `data:users` del KV con HTTP 200 (evita pisar la nube si el GET falló). */
   const [canSaveUsers, setCanSaveUsers] = useState(true);
-  /** Evita doble carga y, en Supabase, permite volver a cargar tras logout/login. */
-  const cloudDataHydratedRef = useRef(false);
-  /** Una sola función para recargar KV + usuarios (login, refresh, SIGNED_IN). */
-  const hydrateFromKvRef = useRef<(() => Promise<void>) | null>(null);
-  const hydrateRunningRef = useRef(false);
-  /** Si llega un segundo hydrate mientras uno corre (p. ej. login + SIGNED_IN), se reintenta al terminar */
-  const pendingHydrateRef = useRef(false);
-  const lastSaveErrorAtRef = useRef<Record<string, number>>({});
-  /**
-   * Si un hydrate llega durante `await api.saveKey('data:providers')`, sin esto puede aplicarse un
-   * snapshot viejo del KV y revertir altas/edits recientes (lista «no guarda» aunque el POST sí llegó).
-   */
-  const skipProvidersHydrateRef = useRef(false);
-  /** Tras un POST exitoso a `data:providers`, ignorar GET remotos unos segundos (replica / cache puede traer lista vieja). */
-  const providersKvCooldownUntilRef = useRef(0);
-  const PROVIDERS_KV_COOLDOWN_MS = 8000;
-  /** Evita que un hydrate fallido o incompleto sobrescriba transacciones remotas con []. */
-  const transactionsCloudHydrationDoneRef = useRef(false);
-  const transactionsHydratedFromKvRef = useRef(false);
-  const skipTransactionsHydrateRef = useRef(false);
-  const transactionsKvCooldownUntilRef = useRef(0);
-  /** Evita autosave de proveedores antes de haber hidratado desde la nube (no pisar KV con [] o demos). */
-  const providersCloudHydrationDoneRef = useRef(false);
-  /**
-   * True tras aplicar lista desde KV en un hydrate donde `allowProvidersRemote` fue true (incluye KV vacío).
-   * Sin esto, un hydrate que salta ese bloque por carrera podría dejar [] en estado y el autosave borraría la nube.
-   */
-  const providersHydratedFromKvRef = useRef(false);
-  /** Tras el primer hydrate de `data:pettyCash`; evita autosave antes de leer la nube. */
-  const pettyCashHydratedFromKvRef = useRef(false);
-  const skipPettyCashHydrateRef = useRef(false);
-  const pettyCashKvCooldownUntilRef = useRef(0);
-  const PETTY_CASH_KV_COOLDOWN_MS = 8000;
-  /** Tras el primer hydrate de `settings:config`; evita autosave antes de leer la nube. */
-  const configHydratedFromKvRef = useRef(false);
-  const skipConfigHydrateRef = useRef(false);
-  const configKvCooldownUntilRef = useRef(0);
-  const CONFIG_KV_COOLDOWN_MS = 8000;
-  /** Tras el primer hydrate de `data:fleet`; evita autosave antes de leer la nube. */
-  const fleetHydratedFromKvRef = useRef(false);
-  const skipFleetHydrateRef = useRef(false);
-  const fleetKvCooldownUntilRef = useRef(0);
-  const fleetKvChainRef = useRef(KV_CHAIN_IDLE);
-  const fleetKvLatestRef = useRef<FleetDataset>(normalizeFleetDataset({}));
-  const fleetSqlTimestampsRef = useRef<FleetSqlTimestamps>(new Map());
-  const inventoryHydratedFromKvRef = useRef(false);
-  const skipInventoryHydrateRef = useRef(false);
-  const inventoryKvCooldownUntilRef = useRef(0);
-  const inventoryKvChainRef = useRef(KV_CHAIN_IDLE);
-  const inventoryKvLatestRef = useRef<InventoryDataset>(normalizeInventoryDataset({}));
-  /** Umbrales de alertas (`settings:alertThresholds`). */
-  const alertThresholdsHydratedFromKvRef = useRef(false);
-  const skipAlertThresholdsHydrateRef = useRef(false);
-  const alertThresholdsKvCooldownUntilRef = useRef(0);
-  const alertThresholdsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const alertThresholdsKvLatestRef = useRef<AlertThresholds>({
-    liquidityMinDays: 3,
-    invoiceDueDays: 7,
-    spendingSpikePercent: 25,
-    pettyCashLowBalance: 20,
-    staleRequestDays: 3,
-  });
-  /** Plan de cuentas contables. */
-  const chartOfAccountsHydratedFromKvRef = useRef(false);
-  const skipChartOfAccountsHydrateRef = useRef(false);
-  const chartOfAccountsKvCooldownUntilRef = useRef(0);
-  const chartOfAccountsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const chartOfAccountsKvLatestRef = useRef<ChartOfAccountEntry[]>([]);
-  /** Catálogo de productos. */
-  const productsHydratedFromKvRef = useRef(false);
-  const skipProductsHydrateRef = useRef(false);
-  const productsKvCooldownUntilRef = useRef(0);
-  const productsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const productsKvLatestRef = useRef<Product[]>([]);
-  /** Roles RBAC. */
-  const rolesHydratedFromKvRef = useRef(false);
-  const skipRolesHydrateRef = useRef(false);
-  const rolesKvCooldownUntilRef = useRef(0);
-  const rolesKvChainRef = useRef(KV_CHAIN_IDLE);
-  const rolesKvLatestRef = useRef<Role[]>(DEFAULT_ROLES);
-  /** Facturas (módulo tesorería / borradores). */
-  const invoicesHydratedFromKvRef = useRef(false);
-  const skipInvoicesHydrateRef = useRef(false);
-  const invoicesKvCooldownUntilRef = useRef(0);
-  const invoicesKvChainRef = useRef(KV_CHAIN_IDLE);
-  const invoicesKvLatestRef = useRef<InvoiceDraft[]>([]);
-  /** Solicitudes de compra. */
-  const requestsHydratedFromKvRef = useRef(false);
-  const skipRequestsHydrateRef = useRef(false);
-  const requestsKvCooldownUntilRef = useRef(0);
-  const requestsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const requestsKvLatestRef = useRef<PurchaseRequest[]>([]);
-  /** Honorarios profesionales. */
-  const feeReceiptsHydratedFromKvRef = useRef(false);
-  const skipFeeReceiptsHydrateRef = useRef(false);
-  const feeReceiptsKvCooldownUntilRef = useRef(0);
-  const feeReceiptsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const feeReceiptsKvLatestRef = useRef<FeeReceiptGlobal[]>([]);
-  /** Configuración global del sistema (sedes, caja chica, contabilidad). */
-  const systemSettingsHydratedFromKvRef = useRef(false);
-  const skipSystemSettingsHydrateRef = useRef(false);
-  const systemSettingsKvCooldownUntilRef = useRef(0);
-  const systemSettingsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const systemSettingsKvLatestRef = useRef<SystemSettings>(initialSystemSettings);
-  const asistenciaKvLatestRef = useRef(mergeAsistenciaSettings(undefined));
-  const asistenciaKvChainRef = useRef(KV_CHAIN_IDLE);
-  /** Tesorería — tres claves KV relacionadas. */
-  const treasuryHydratedFromKvRef = useRef(false);
-  const skipTreasuryHydrateRef = useRef(false);
-  const treasuryKvCooldownUntilRef = useRef(0);
-  const treasuryInvoicesKvChainRef = useRef(KV_CHAIN_IDLE);
-  const treasuryInvoicesKvLatestRef = useRef<any[]>([]);
-  const treasuryBankBalanceKvChainRef = useRef(KV_CHAIN_IDLE);
-  const treasuryBankBalanceKvLatestRef = useRef<number | undefined>(undefined);
-  const treasuryPaidHistoryKvChainRef = useRef(KV_CHAIN_IDLE);
-  const treasuryPaidHistoryKvLatestRef = useRef<any[]>([]);
-  const treasurySubscriptionsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const treasurySubscriptionsKvLatestRef = useRef<TreasurySubscription[]>([]);
-  const treasuryBankMovementsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const treasuryBankMovementsKvLatestRef = useRef<BankMovement[]>([]);
-  /** True tras leer saldo bancario del KV (aunque sea null). */
-  const treasuryBankBalanceLoadedFromKvRef = useRef(false);
-  /** Tema visual (settings:theme). */
-  const themeHydratedFromKvRef = useRef(false);
-  const skipThemeHydrateRef = useRef(false);
-  const themeKvCooldownUntilRef = useRef(0);
-  const themeKvChainRef = useRef(KV_CHAIN_IDLE);
-  const themeKvLatestRef = useRef<'dark' | 'light'>(readInitialTheme());
-  /** Lista de usuarios (data:users). */
-  const usersHydratedFromKvRef = useRef(false);
-  const skipUsersHydrateRef = useRef(false);
-  const usersKvCooldownUntilRef = useRef(0);
-  const usersKvChainRef = useRef(KV_CHAIN_IDLE);
-  const usersKvLatestRef = useRef<User[]>([]);
-  const usersAdminReloadRef = useRef(false);
-  const authUserIdRef = useRef<string | null>(null);
-
-  /** Invalida escrituras KV encoladas antes de aplicar datos remotos o al cerrar sesión. */
-  const kvApplyGenerationRef = useRef(0);
-
-  const providersKvChainRef = useRef(KV_CHAIN_IDLE);
-  const providersKvLatestRef = useRef<Provider[]>([]);
-
-  const pettyCashKvChainRef = useRef(KV_CHAIN_IDLE);
-  const pettyCashKvLatestRef = useRef<PettyCashTransaction[]>([]);
-  const pettyCashMetaKvLatestRef = useRef(extractPettyCashMeta(initialSystemSettings.pettyCash));
-  const pettyCashMetaKvChainRef = useRef(KV_CHAIN_IDLE);
-  const pettyCashPrintCountersLatestRef = useRef(
-    mergePettyCashPrintCounters(initialSystemSettings.pettyCash?.printCounters)
-  );
-  const pettyCashPrintCountersChainRef = useRef(KV_CHAIN_IDLE);
-  const pettyCashPrintCountersCooldownUntilRef = useRef(0);
-  const skipPettyCashPrintCountersHydrateRef = useRef(false);
-  const pettyCashPrintCountersHydratedRef = useRef(true);
-
-  const transactionsKvChainRef = useRef(KV_CHAIN_IDLE);
-  const transactionsKvLatestRef = useRef<Transaction[]>(EMPTY_INITIAL_TRANSACTIONS);
-
-  const configKvChainRef = useRef(KV_CHAIN_IDLE);
-  const configKvLatestRef = useRef<ConfigStructure>(initialStructure);
+  // Refs de persistencia KV por dominio (hooks/useAppKvRefs).
+  const {
+    cloudDataHydratedRef,
+    hydrateFromKvRef,
+    hydrateRunningRef,
+    pendingHydrateRef,
+    lastSaveErrorAtRef,
+    skipProvidersHydrateRef,
+    providersKvCooldownUntilRef,
+    PROVIDERS_KV_COOLDOWN_MS,
+    transactionsCloudHydrationDoneRef,
+    transactionsHydratedFromKvRef,
+    skipTransactionsHydrateRef,
+    transactionsKvCooldownUntilRef,
+    providersCloudHydrationDoneRef,
+    providersHydratedFromKvRef,
+    pettyCashHydratedFromKvRef,
+    skipPettyCashHydrateRef,
+    pettyCashKvCooldownUntilRef,
+    PETTY_CASH_KV_COOLDOWN_MS,
+    configHydratedFromKvRef,
+    skipConfigHydrateRef,
+    configKvCooldownUntilRef,
+    CONFIG_KV_COOLDOWN_MS,
+    fleetHydratedFromKvRef,
+    skipFleetHydrateRef,
+    fleetKvCooldownUntilRef,
+    fleetKvChainRef,
+    fleetKvLatestRef,
+    fleetSqlTimestampsRef,
+    inventoryHydratedFromKvRef,
+    skipInventoryHydrateRef,
+    inventoryKvCooldownUntilRef,
+    inventoryKvChainRef,
+    inventoryKvLatestRef,
+    alertThresholdsHydratedFromKvRef,
+    skipAlertThresholdsHydrateRef,
+    alertThresholdsKvCooldownUntilRef,
+    alertThresholdsKvChainRef,
+    alertThresholdsKvLatestRef,
+    chartOfAccountsHydratedFromKvRef,
+    skipChartOfAccountsHydrateRef,
+    chartOfAccountsKvCooldownUntilRef,
+    chartOfAccountsKvChainRef,
+    chartOfAccountsKvLatestRef,
+    productsHydratedFromKvRef,
+    skipProductsHydrateRef,
+    productsKvCooldownUntilRef,
+    productsKvChainRef,
+    productsKvLatestRef,
+    rolesHydratedFromKvRef,
+    skipRolesHydrateRef,
+    rolesKvCooldownUntilRef,
+    rolesKvChainRef,
+    rolesKvLatestRef,
+    invoicesHydratedFromKvRef,
+    skipInvoicesHydrateRef,
+    invoicesKvCooldownUntilRef,
+    invoicesKvChainRef,
+    invoicesKvLatestRef,
+    requestsHydratedFromKvRef,
+    skipRequestsHydrateRef,
+    requestsKvCooldownUntilRef,
+    requestsKvChainRef,
+    requestsKvLatestRef,
+    feeReceiptsHydratedFromKvRef,
+    skipFeeReceiptsHydrateRef,
+    feeReceiptsKvCooldownUntilRef,
+    feeReceiptsKvChainRef,
+    feeReceiptsKvLatestRef,
+    systemSettingsHydratedFromKvRef,
+    skipSystemSettingsHydrateRef,
+    systemSettingsKvCooldownUntilRef,
+    systemSettingsKvChainRef,
+    systemSettingsKvLatestRef,
+    asistenciaKvLatestRef,
+    asistenciaKvChainRef,
+    themeHydratedFromKvRef,
+    skipThemeHydrateRef,
+    themeKvCooldownUntilRef,
+    themeKvChainRef,
+    themeKvLatestRef,
+    usersHydratedFromKvRef,
+    skipUsersHydrateRef,
+    usersKvCooldownUntilRef,
+    usersKvChainRef,
+    usersKvLatestRef,
+    usersAdminReloadRef,
+    authUserIdRef,
+    kvApplyGenerationRef,
+    providersKvChainRef,
+    providersKvLatestRef,
+    pettyCashKvChainRef,
+    pettyCashKvLatestRef,
+    pettyCashMetaKvLatestRef,
+    pettyCashMetaKvChainRef,
+    pettyCashPrintCountersLatestRef,
+    pettyCashPrintCountersChainRef,
+    pettyCashPrintCountersCooldownUntilRef,
+    skipPettyCashPrintCountersHydrateRef,
+    pettyCashPrintCountersHydratedRef,
+    transactionsKvChainRef,
+    transactionsKvLatestRef,
+    configKvChainRef,
+    configKvLatestRef,
+  } = useAppKvRefs();
 
   const [cloudSyncPhase, setCloudSyncPhase] = useState<CloudSyncPhase>('idle');
   const isOnline = useOnlineStatus();
@@ -695,6 +641,7 @@ export default function App() {
       latestRef: systemSettingsKvLatestRef,
     });
     treasuryHydratedFromKvRef.current = false;
+    treasuryBankMovementsHydratedFromKvRef.current = false;
     skipTreasuryHydrateRef.current = false;
     treasuryKvCooldownUntilRef.current = 0;
     treasuryBankBalanceLoadedFromKvRef.current = false;
@@ -729,22 +676,50 @@ export default function App() {
 
   /** Evita que un hydrate en curso vuelva a marcar sesión iniciada tras cerrar sesión. */
   const signingOutRef = useRef(false);
+  // Tesorería: estado, refs KV, manejadores y aplicadores remotos (hooks/useTreasuryDomain).
+  const {
+    treasuryInvoices,
+    setTreasuryInvoices,
+    treasuryBankBalance,
+    setTreasuryBankBalance,
+    treasuryPaidHistory,
+    setTreasuryPaidHistory,
+    treasurySubscriptions,
+    setTreasurySubscriptions,
+    treasuryBankMovements,
+    setTreasuryBankMovements,
+    treasuryHydratedFromKvRef,
+    skipTreasuryHydrateRef,
+    treasuryKvCooldownUntilRef,
+    treasuryInvoicesKvChainRef,
+    treasuryInvoicesKvLatestRef,
+    treasuryBankBalanceKvChainRef,
+    treasuryBankBalanceKvLatestRef,
+    treasuryPaidHistoryKvChainRef,
+    treasuryPaidHistoryKvLatestRef,
+    treasurySubscriptionsKvChainRef,
+    treasurySubscriptionsKvLatestRef,
+    treasuryBankMovementsKvChainRef,
+    treasuryBankMovementsKvLatestRef,
+    treasuryBankMovementsHydratedFromKvRef,
+    treasuryBankBalanceLoadedFromKvRef,
+    handleTreasuryInvoicesUpdate,
+    handleTreasuryBankBalanceUpdate,
+    handleTreasuryPaidHistoryUpdate,
+    handleTreasurySubscriptionsUpdate,
+    handleTreasuryBankMovementsUpdate,
+    applyTreasuryInvoicesRemoteRef,
+    applyTreasuryBankBalanceRemoteRef,
+    applyTreasuryPaidHistoryRemoteRef,
+    applyTreasurySubscriptionsRemoteRef,
+    applyTreasuryBankMovementsRemoteRef,
+  } = useTreasuryDomain({ isDataLoaded, signingOutRef });
   /** Evita tratar SIGNED_OUT espurio (race al refrescar / pestaña) y cortar auto-guardado. */
   const authNullDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Transaction Filters State
-  const [txDatePreset, setTxDatePreset] = useState<TransactionDatePreset>("all");
-  const [txFilterDateStart, setTxFilterDateStart] = useState("");
-  const [txFilterDateEnd, setTxFilterDateEnd] = useState("");
-  const [txFilterCategory, setTxFilterCategory] = useState<string>("all");
-  const [txFilterSubcategory, setTxFilterSubcategory] = useState<string>("all");
-  const [txFilterConcept, setTxFilterConcept] = useState<string>("all");
-  const [txFilterProvider, setTxFilterProvider] = useState<string>("all");
-  
-  // Transaction Editing State
-  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
-  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
-  const [isTransactionImporterOpen, setIsTransactionImporterOpen] = useState(false);
+  // Filtros de transacciones: viven en TransactionsView (no re-renderizan toda la app).
+
+  // Edición e importación de transacciones: diálogos y su estado en TransactionsView.
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
@@ -876,6 +851,7 @@ export default function App() {
     inventoryKvCooldownUntilRef,
     inventoryKvLatestRef,
     treasuryHydratedFromKvRef,
+    treasuryBankMovementsHydratedFromKvRef,
     skipTreasuryHydrateRef,
     treasuryKvCooldownUntilRef,
     treasuryInvoicesKvLatestRef,
@@ -1164,6 +1140,7 @@ export default function App() {
       cooldownUntilRef: treasuryKvCooldownUntilRef,
     },
     treasuryHydratedRef: treasuryHydratedFromKvRef,
+    treasuryBankMovementsHydratedRef: treasuryBankMovementsHydratedFromKvRef,
     treasuryBankBalanceLoadedRef: treasuryBankBalanceLoadedFromKvRef,
   });
 
@@ -1181,6 +1158,35 @@ export default function App() {
     lastSaveErrorAtRef,
     cloudSync: cloudSyncTrackerRef.current,
     sqlTimestampsRef: fleetSqlTimestampsRef,
+  });
+
+  // Punto 8 (plan de cierre): inventario y extracto bancario no viajan en el arranque REST;
+  // se cargan al abrir su módulo. Mientras cargan se muestra el indicador en lugar del módulo.
+  const { ready: inventoryReady } = useDeferredKvDomain({
+    kvKey: 'data:inventory',
+    deferred: isRestBackend() && !INVENTORY_USE_SQL && DEFERRED_REST_KV_KEYS.has('data:inventory'),
+    enabled: isAuthenticated && isDataLoaded,
+    needed: view === 'inventory',
+    hydratedRef: inventoryHydratedFromKvRef,
+    label: 'Inventario de equipos',
+    apply: (value) => {
+      const next = normalizeInventoryDataset((value ?? {}) as Partial<InventoryDataset>);
+      inventoryKvLatestRef.current = next;
+      setInventoryDataset(next);
+    },
+  });
+  const { ready: bankMovementsReady } = useDeferredKvDomain({
+    kvKey: 'data:treasuryBankMovements',
+    deferred: isRestBackend() && !PRODUCTION_USE_SQL && DEFERRED_REST_KV_KEYS.has('data:treasuryBankMovements'),
+    enabled: isAuthenticated && isDataLoaded,
+    needed: view === 'treasury',
+    hydratedRef: treasuryBankMovementsHydratedFromKvRef,
+    label: 'el extracto bancario de Tesorería',
+    apply: (value) => {
+      const list = normalizeTreasuryBankMovements(Array.isArray(value) ? value : []);
+      treasuryBankMovementsKvLatestRef.current = list;
+      setTreasuryBankMovements(list);
+    },
   });
 
   const { persistInventoryNow, handleInventoryDatasetUpdate } = useInventoryPersistence({
@@ -1260,35 +1266,6 @@ export default function App() {
     setFeeReceipts(normalized);
   }, []);
 
-  const handleTreasuryInvoicesUpdate = useCallback((next: any[]) => {
-    const normalized = normalizeTreasuryInvoices(next);
-    treasuryInvoicesKvLatestRef.current = normalized;
-    setTreasuryInvoices(normalized);
-  }, []);
-
-  const handleTreasuryBankBalanceUpdate = useCallback((next: number | undefined) => {
-    treasuryBankBalanceLoadedFromKvRef.current = true;
-    treasuryBankBalanceKvLatestRef.current = next;
-    setTreasuryBankBalance(next);
-  }, []);
-
-  const handleTreasuryPaidHistoryUpdate = useCallback((next: any[]) => {
-    const normalized = normalizeTreasuryInvoices(next);
-    treasuryPaidHistoryKvLatestRef.current = normalized;
-    setTreasuryPaidHistory(normalized);
-  }, []);
-
-  const handleTreasurySubscriptionsUpdate = useCallback((next: TreasurySubscription[]) => {
-    const normalized = normalizeTreasurySubscriptions(next);
-    treasurySubscriptionsKvLatestRef.current = normalized;
-    setTreasurySubscriptions(normalized);
-  }, []);
-
-  const handleTreasuryBankMovementsUpdate = useCallback((next: BankMovement[]) => {
-    const normalized = normalizeTreasuryBankMovements(next);
-    treasuryBankMovementsKvLatestRef.current = normalized;
-    setTreasuryBankMovements(normalized);
-  }, []);
 
   const handleChartOfAccountsUpdate = useCallback(
     async (next: ChartOfAccountEntry[], successMessage?: string): Promise<boolean> => {
@@ -1662,7 +1639,7 @@ export default function App() {
       }
       case 'data:treasuryBankMovements': {
         if (PRODUCTION_USE_SQL) return false;
-        if (!treasuryHydratedFromKvRef.current) return false;
+        if (!treasuryBankMovementsHydratedFromKvRef.current) return false;
         const list = normalizeTreasuryBankMovements(value);
         if (kvPayloadsEqual(treasuryBankMovementsKvLatestRef.current, list)) return false;
         treasuryBankMovementsKvLatestRef.current = list;
@@ -2085,99 +2062,6 @@ export default function App() {
     setTheme(t);
   };
 
-  const applyTreasuryInvoicesRemoteRef = useRef<((items: unknown[]) => void) | null>(null);
-  applyTreasuryInvoicesRemoteRef.current = (items) => {
-    if (!isDataLoaded || signingOutRef.current || !treasuryHydratedFromKvRef.current) return;
-    const local = treasuryInvoicesKvLatestRef.current;
-    const remote = normalizeTreasuryInvoices(items);
-    if (
-      !shouldApplyListRemoteSnapshot(
-        Array.isArray(local) ? local : [],
-        remote,
-        treasuryKvCooldownUntilRef.current
-      )
-    ) {
-      return;
-    }
-    treasuryInvoicesKvLatestRef.current = remote;
-    treasuryKvCooldownUntilRef.current = Date.now() + PRODUCTION_REMOTE_COOLDOWN_MS;
-    setTreasuryInvoices(remote);
-  };
-
-  const applyTreasuryBankBalanceRemoteRef = useRef<((v: number | undefined) => void) | null>(null);
-  applyTreasuryBankBalanceRemoteRef.current = (v) => {
-    if (!isDataLoaded || signingOutRef.current || !treasuryHydratedFromKvRef.current) return;
-    if (
-      !shouldApplyValueRemoteSnapshot(
-        treasuryBankBalanceKvLatestRef.current,
-        v,
-        treasuryKvCooldownUntilRef.current
-      )
-    ) {
-      return;
-    }
-    treasuryBankBalanceKvLatestRef.current = v;
-    treasuryBankBalanceLoadedFromKvRef.current = true;
-    treasuryKvCooldownUntilRef.current = Date.now() + PRODUCTION_REMOTE_COOLDOWN_MS;
-    setTreasuryBankBalance(v);
-  };
-
-  const applyTreasuryPaidHistoryRemoteRef = useRef<((items: unknown[]) => void) | null>(null);
-  applyTreasuryPaidHistoryRemoteRef.current = (items) => {
-    if (!isDataLoaded || signingOutRef.current || !treasuryHydratedFromKvRef.current) return;
-    const local = treasuryPaidHistoryKvLatestRef.current;
-    const remote = normalizeTreasuryInvoices(items);
-    if (
-      !shouldApplyListRemoteSnapshot(
-        Array.isArray(local) ? local : [],
-        remote,
-        treasuryKvCooldownUntilRef.current
-      )
-    ) {
-      return;
-    }
-    treasuryPaidHistoryKvLatestRef.current = remote;
-    treasuryKvCooldownUntilRef.current = Date.now() + PRODUCTION_REMOTE_COOLDOWN_MS;
-    setTreasuryPaidHistory(remote);
-  };
-
-  const applyTreasurySubscriptionsRemoteRef = useRef<((items: unknown[]) => void) | null>(null);
-  applyTreasurySubscriptionsRemoteRef.current = (items) => {
-    if (!isDataLoaded || signingOutRef.current || !treasuryHydratedFromKvRef.current) return;
-    const local = treasurySubscriptionsKvLatestRef.current;
-    const remote = normalizeTreasurySubscriptions(items);
-    if (
-      !shouldApplyListRemoteSnapshot(
-        Array.isArray(local) ? local : [],
-        remote,
-        treasuryKvCooldownUntilRef.current
-      )
-    ) {
-      return;
-    }
-    treasurySubscriptionsKvLatestRef.current = remote;
-    treasuryKvCooldownUntilRef.current = Date.now() + PRODUCTION_REMOTE_COOLDOWN_MS;
-    setTreasurySubscriptions(remote);
-  };
-
-  const applyTreasuryBankMovementsRemoteRef = useRef<((items: unknown[]) => void) | null>(null);
-  applyTreasuryBankMovementsRemoteRef.current = (items) => {
-    if (!isDataLoaded || signingOutRef.current || !treasuryHydratedFromKvRef.current) return;
-    const local = treasuryBankMovementsKvLatestRef.current;
-    const remote = normalizeTreasuryBankMovements(items);
-    if (
-      !shouldApplyListRemoteSnapshot(
-        Array.isArray(local) ? local : [],
-        remote,
-        treasuryKvCooldownUntilRef.current
-      )
-    ) {
-      return;
-    }
-    treasuryBankMovementsKvLatestRef.current = remote;
-    treasuryKvCooldownUntilRef.current = Date.now() + PRODUCTION_REMOTE_COOLDOWN_MS;
-    setTreasuryBankMovements(remote);
-  };
 
   const applyReconciliationRealtimeRef = useRef<((value: unknown) => void) | null>(null);
   applyReconciliationRealtimeRef.current = (value) => {
@@ -2659,9 +2543,7 @@ export default function App() {
     }));
   };
 
-  const handleUpdateTransaction = async (updatedData: any) => {
-     if (!editingTransaction) return;
-
+  const handleUpdateTransaction = async (editingTransaction: Transaction, updatedData: any): Promise<boolean> => {
      const updatedTx: Transaction = {
          ...editingTransaction,
          ...updatedData,
@@ -2671,16 +2553,7 @@ export default function App() {
      };
 
      const updatedList = transactions.map(t => t.id === updatedTx.id ? updatedTx : t);
-     const ok = await persistTransactionsNow(updatedList, "Transacción actualizada correctamente");
-     if (ok) {
-       setIsEditDialogOpen(false);
-       setEditingTransaction(null);
-     }
-  };
-
-  const openEditDialog = (transaction: Transaction) => {
-    setEditingTransaction(transaction);
-    setIsEditDialogOpen(true);
+     return persistTransactionsNow(updatedList, "Transacción actualizada correctamente");
   };
 
   const handleBulkDeleteTransactions = async (transactionIds: string[]) => {
@@ -3140,125 +3013,6 @@ export default function App() {
       .reduce((acc, curr) => acc + curr.amount, 0);
     return { totalIncome: income, totalExpense: expense, netCashFlow: income - expense };
   }, [transactions]);
-
-  const transactionSubcategoryOptions = useMemo(() => {
-    const subcategories = new Set<string>();
-
-    Object.entries(config)
-      .filter(([category]) => txFilterCategory === "all" || labelsMatch(category, txFilterCategory))
-      .forEach(([category, definition]) => {
-        getSubcategories(definition, category).forEach((subcategory) => {
-          if (subcategory.name) subcategories.add(subcategory.name);
-        });
-      });
-
-    transactions
-      .filter((transaction) => txFilterCategory === "all" || labelsMatch(transaction.category, txFilterCategory))
-      .forEach((transaction) => {
-        const subcategory = String(transaction.subcategory || '').trim();
-        if (subcategory) subcategories.add(subcategory);
-      });
-
-    return Array.from(subcategories).sort((a, b) => a.localeCompare(b));
-  }, [config, transactions, txFilterCategory]);
-
-  const transactionConceptOptions = useMemo(() => {
-    const concepts = new Set<string>();
-
-    Object.entries(config)
-      .filter(([category]) => txFilterCategory === "all" || labelsMatch(category, txFilterCategory))
-      .forEach(([category, definition]) => {
-        getSubcategories(definition, category)
-          .filter((subcategory) => txFilterSubcategory === "all" || labelsMatch(subcategory.name, txFilterSubcategory))
-          .forEach((subcategory) => {
-            subcategory.concepts.forEach((concept) => concepts.add(concept.name));
-          });
-      });
-
-    transactions
-      .filter((transaction) => txFilterCategory === "all" || labelsMatch(transaction.category, txFilterCategory))
-      .filter((transaction) => txFilterSubcategory === "all" || labelsMatch(transaction.subcategory, txFilterSubcategory))
-      .forEach((transaction) => {
-        const concept = String(transaction.concept || transaction.subcategory || '').trim();
-        if (concept) concepts.add(concept);
-      });
-
-    return Array.from(concepts).sort((a, b) => a.localeCompare(b));
-  }, [config, transactions, txFilterCategory, txFilterSubcategory]);
-
-  const applyTransactionDatePreset = useCallback((preset: TransactionDatePreset) => {
-    setTxDatePreset(preset);
-    const today = startOfDay(new Date());
-    if (preset === "all") {
-      setTxFilterDateStart("");
-      setTxFilterDateEnd("");
-      return;
-    }
-    if (preset === "custom") return;
-    if (preset === "last7") {
-      setTxFilterDateStart(formatDateInputValue(subDays(today, 6)));
-      setTxFilterDateEnd(formatDateInputValue(today));
-      return;
-    }
-    if (preset === "currentMonth") {
-      setTxFilterDateStart(formatDateInputValue(startOfMonth(today)));
-      setTxFilterDateEnd(formatDateInputValue(endOfMonth(today)));
-      return;
-    }
-    if (preset === "previousMonth") {
-      const previous = subMonths(today, 1);
-      setTxFilterDateStart(formatDateInputValue(startOfMonth(previous)));
-      setTxFilterDateEnd(formatDateInputValue(endOfMonth(previous)));
-      return;
-    }
-    if (preset === "year") {
-      setTxFilterDateStart(formatDateInputValue(startOfYear(today)));
-      setTxFilterDateEnd(formatDateInputValue(endOfYear(today)));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (txFilterConcept !== "all" && !transactionConceptOptions.includes(txFilterConcept)) {
-      setTxFilterConcept("all");
-    }
-  }, [transactionConceptOptions, txFilterConcept]);
-
-  useEffect(() => {
-    if (txFilterSubcategory !== "all" && !transactionSubcategoryOptions.includes(txFilterSubcategory)) {
-      setTxFilterSubcategory("all");
-    }
-  }, [transactionSubcategoryOptions, txFilterSubcategory]);
-
-  // Filter Logic (evita re-filtrar en cada re-render)
-  const filteredTransactions = useMemo(() => {
-    return transactions
-      .filter((t) => {
-        const tDate = parseTransactionDate(t.date);
-        const start = txFilterDateStart ? parseTransactionDate(txFilterDateStart) : null;
-        if (start) start.setHours(0, 0, 0, 0);
-
-        const end = txFilterDateEnd ? parseTransactionDate(txFilterDateEnd) : null;
-        if (end) end.setHours(23, 59, 59, 999);
-
-        const dateMatch = (!start || tDate >= start) && (!end || tDate <= end);
-        const categoryMatch = txFilterCategory === "all" || labelsMatch(t.category, txFilterCategory);
-        const subcategoryMatch = txFilterSubcategory === "all" || labelsMatch(t.subcategory, txFilterSubcategory);
-        const conceptValue = String(t.concept || t.subcategory || '').trim();
-        const conceptMatch = txFilterConcept === "all" || labelsMatch(conceptValue, txFilterConcept);
-        const providerMatch = txFilterProvider === "all" || t.providerId === txFilterProvider;
-
-        return dateMatch && categoryMatch && subcategoryMatch && conceptMatch && providerMatch;
-      })
-      .sort((a, b) => parseTransactionDate(b.date).getTime() - parseTransactionDate(a.date).getTime());
-  }, [
-    transactions,
-    txFilterDateStart,
-    txFilterDateEnd,
-    txFilterCategory,
-    txFilterSubcategory,
-    txFilterConcept,
-    txFilterProvider,
-  ]);
 
   // Rol resuelto contra la tabla de roles (tolerante a mayúsculas; fallback a defaults si el id es de sistema)
   const userRole = useMemo((): Role | undefined => {
@@ -3796,40 +3550,17 @@ export default function App() {
     });
   }, []);
 
-  const applyProviderCategoryRename = (from: string, to: string) => {
-    const t = to.trim();
-    if (!t || from === t) return;
-    setProviders((prev) => prev.map((p) => (p.category === from ? { ...p, category: t } : p)));
-    setPettyCashTransactions((prev) =>
-      prev.map((x) => (x.category === from ? { ...x, category: t } : x))
-    );
-  };
-  const applyProviderAreaRename = (from: string, to: string) => {
-    const t = to.trim();
-    if (!t || from === t) return;
-    setProviders((prev) => prev.map((p) => (p.area === from ? { ...p, area: t } : p)));
-    setPettyCashTransactions((prev) =>
-      prev.map((x) => (x.area === from ? { ...x, area: t } : x))
-    );
-  };
-  const applyProviderCategoryRemoved = (removed: string, replacement: string) => {
-    const rep = replacement.trim() || commercialCategories[0] || "Otros";
-    setProviders((prev) =>
-      prev.map((p) => (p.category === removed ? { ...p, category: rep } : p))
-    );
-    setPettyCashTransactions((prev) =>
-      prev.map((x) => (x.category === removed ? { ...x, category: rep } : x))
-    );
-  };
-  const applyProviderAreaRemoved = (removed: string, replacement: string) => {
-    const rep = replacement.trim() || commercialAreas[0] || "";
-    setProviders((prev) =>
-      prev.map((p) => (p.area === removed ? { ...p, area: rep || undefined } : p))
-    );
-    setPettyCashTransactions((prev) =>
-      prev.map((x) => (x.area === removed ? { ...x, area: rep || undefined } : x))
-    );
-  };
+  const {
+    applyProviderCategoryRename,
+    applyProviderAreaRename,
+    applyProviderCategoryRemoved,
+    applyProviderAreaRemoved,
+  } = useProviderTaxonomyActions({
+    setProviders,
+    setPettyCashTransactions,
+    commercialCategories,
+    commercialAreas,
+  });
   const filteredPettyCashBySede = useMemo(
     () =>
       filterPettyCashTransactionsForViewer(pettyCashTransactions, currentUser, {
@@ -4252,7 +3983,8 @@ export default function App() {
           )}
 
         <Suspense fallback={<RouteLoader />}>
-          {view === 'treasury' && (
+          {view === 'treasury' && !bankMovementsReady && <RouteLoader />}
+          {view === 'treasury' && bankMovementsReady && (
              <TreasuryModule 
                pendingFeeReceipts={feeReceipts.filter(r => r.status === 'requested_payment')}
                onMarkReceiptPaid={(receiptId, paymentDate) => {
@@ -4369,177 +4101,23 @@ export default function App() {
           )}
 
             {view === 'transactions' && (
-            <div className="grid gap-6 lg:grid-cols-12 animate-in fade-in duration-150" data-testid="transactions-module">
-              <div className="lg:col-span-4 xl:col-span-3 space-y-5">
-                <div className={`rounded-2xl p-5 ${!isDarkTheme ? 'gf-glass-card' : ''}`} style={{ background: surfaces.chartCard.background, border: surfaces.chartCard.border, boxShadow: surfaces.chartCard.boxShadow }}>
-                  <h3 className="mb-5 flex items-center gap-2" style={{ color: surfaces.pageTitle, fontWeight: 700 }}>
-                    <PlusCircle className="h-5 w-5" style={{ color: '#22d3ee', filter: 'drop-shadow(0 0 6px rgba(34,211,238,0.5))' }} />
-                    Nueva Transacción
-                  </h3>
-                  <TransactionForm
-                    onSubmit={handleAddTransaction}
-                    config={config}
-                    providers={providers}
-                    bankAccounts={bankAccountsForForms}
-                    sedesCatalog={sedesForUserForms}
-                    areasCatalog={commercialAreas}
-                  />
-                </div>
-              </div>
-              
-              <div className="lg:col-span-8 xl:col-span-9">
-                <div className={`rounded-2xl p-5 ${!isDarkTheme ? 'gf-glass-card' : ''}`} style={{ background: surfaces.chartCard.background, border: surfaces.chartCard.border, boxShadow: surfaces.chartCard.boxShadow }}>
-                  <div className="flex flex-col space-y-4 mb-5">
-                    <div className="flex items-center justify-between pb-4" style={{ borderBottom: `1px solid ${surfaces.divider}` }}>
-                      <h3 style={{ color: surfaces.pageTitle, fontWeight: 700 }}>Historial de Transacciones</h3>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-8 border-cyan-300/60 bg-background text-cyan-900 hover:bg-cyan-50 dark:border-cyan-500/30 dark:bg-transparent dark:text-cyan-200 dark:hover:bg-cyan-500/10"
-                          onClick={() => setIsTransactionImporterOpen(true)}
-                        >
-                          Importar Excel
-                        </Button>
-                        <span className="text-xs px-2.5 py-1 rounded-full font-bold" style={{ background: 'rgba(139,92,246,0.1)', border: '1px solid rgba(139,92,246,0.2)', color: '#8b7cf8' }}>{filteredTransactions.length} registros</span>
-                      </div>
-                    </div>
-                    
-                    {/* Filters Toolbar */}
-                    <div className="flex flex-wrap gap-3 p-3 rounded-xl" style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
-                        <div className="flex items-center gap-2 min-w-[180px]">
-                             <Select value={txDatePreset} onValueChange={(value) => applyTransactionDatePreset(value as TransactionDatePreset)}>
-                                <SelectTrigger className="h-8">
-                                    <SelectValue placeholder="Fecha" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Todas las fechas</SelectItem>
-                                    <SelectItem value="last7">Últimos 7 días</SelectItem>
-                                    <SelectItem value="currentMonth">Mes en curso</SelectItem>
-                                    <SelectItem value="previousMonth">Mes anterior</SelectItem>
-                                    <SelectItem value="year">Año en curso</SelectItem>
-                                    <SelectItem value="custom">Personalizado</SelectItem>
-                                </SelectContent>
-                             </Select>
-                        </div>
-                        {txDatePreset === 'custom' && (
-                          <>
-                            <div className="flex items-center gap-2">
-                                <span className="text-xs font-medium" style={{ color: '#6b5fa5' }}>Desde:</span>
-                                <Input 
-                                    type="date" 
-                                    className="h-8 w-auto" 
-                                    value={txFilterDateStart} 
-                                    onChange={(e) => {
-                                      setTxDatePreset("custom");
-                                      setTxFilterDateStart(e.target.value);
-                                    }} 
-                                />
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <span className="text-xs font-medium" style={{ color: '#6b5fa5' }}>Hasta:</span>
-                                <Input 
-                                    type="date" 
-                                    className="h-8 w-auto" 
-                                    value={txFilterDateEnd} 
-                                    onChange={(e) => {
-                                      setTxDatePreset("custom");
-                                      setTxFilterDateEnd(e.target.value);
-                                    }} 
-                                />
-                            </div>
-                          </>
-                        )}
-                        <div className="flex items-center gap-2 min-w-[150px]">
-                             <Select
-                               value={txFilterCategory}
-                               onValueChange={(value) => {
-                                 setTxFilterCategory(value);
-                                 setTxFilterSubcategory("all");
-                                 setTxFilterConcept("all");
-                               }}
-                             >
-                                <SelectTrigger className="h-8">
-                                    <SelectValue placeholder="Categoría" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Todas las categorías</SelectItem>
-                                    {Object.keys(config).map(cat => (
-                                        <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                             </Select>
-                        </div>
-                        <div className="flex items-center gap-2 min-w-[150px]">
-                             <Select value={txFilterSubcategory} onValueChange={setTxFilterSubcategory}>
-                                <SelectTrigger className="h-8">
-                                    <SelectValue placeholder="Subcategoría" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Todas las subcategorías</SelectItem>
-                                    {transactionSubcategoryOptions.map(subcategory => (
-                                        <SelectItem key={subcategory} value={subcategory}>{subcategory}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                             </Select>
-                        </div>
-                        <div className="flex items-center gap-2 min-w-[150px]">
-                             <Select value={txFilterConcept} onValueChange={setTxFilterConcept}>
-                                <SelectTrigger className="h-8">
-                                    <SelectValue placeholder="Concepto" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Todos los conceptos</SelectItem>
-                                    {transactionConceptOptions.map(concept => (
-                                        <SelectItem key={concept} value={concept}>{concept}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                             </Select>
-                        </div>
-                        <div className="flex items-center gap-2 min-w-[150px]">
-                             <Select value={txFilterProvider} onValueChange={setTxFilterProvider}>
-                                <SelectTrigger className="h-8">
-                                    <SelectValue placeholder="Proveedor" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">Todos los proveedores</SelectItem>
-                                    {providers.map(prov => (
-                                        <SelectItem key={prov.id} value={prov.id}>{prov.name}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                             </Select>
-                        </div>
-                        {(txDatePreset !== 'all' || txFilterDateStart || txFilterDateEnd || txFilterCategory !== 'all' || txFilterSubcategory !== 'all' || txFilterConcept !== 'all' || txFilterProvider !== 'all') && (
-                            <button 
-                                onClick={() => {
-                                    setTxDatePreset("all");
-                                    setTxFilterDateStart("");
-                                    setTxFilterDateEnd("");
-                                    setTxFilterCategory("all");
-                                    setTxFilterSubcategory("all");
-                                    setTxFilterConcept("all");
-                                    setTxFilterProvider("all");
-                                }}
-                                className="text-xs font-bold px-2.5 py-1 rounded-lg transition-colors hover:bg-cyan-500/15"
-                                style={{ color: '#22d3ee', border: '1px solid rgba(34,211,238,0.2)' }}
-                            >
-                                Limpiar filtros
-                            </button>
-                        )}
-                    </div>
-                  </div>
-                  <RecentTransactions
-                    transactions={filteredTransactions}
-                    bankAccounts={bankAccountsForForms}
-                    isLoading={!isDataLoaded}
-                    onEdit={openEditDialog}
-                    onDelete={handleDeleteTransaction}
-                    onBulkDelete={handleBulkDeleteTransactions}
-                  />
-                </div>
-              </div>
-            </div>
+              <TransactionsView
+                transactions={transactions}
+                config={config}
+                providers={providers}
+                bankAccounts={bankAccountsForForms}
+                sedesCatalog={sedesForUserForms}
+                areasCatalog={commercialAreas}
+                isDarkTheme={isDarkTheme}
+                surfaces={surfaces}
+                isLoading={!isDataLoaded}
+                onAddTransaction={handleAddTransaction}
+                onUpdateTransaction={handleUpdateTransaction}
+                onDelete={handleDeleteTransaction}
+                onBulkDelete={handleBulkDeleteTransactions}
+                onImportTransactions={handleImportTransactions}
+                canManageHistoricalImport={hasPermission('Transacciones')}
+              />
           )}
 
           {view === 'cashflow' && (
@@ -4689,7 +4267,8 @@ export default function App() {
             </div>
           )}
 
-          {view === 'inventory' && (
+          {view === 'inventory' && !inventoryReady && <RouteLoader />}
+          {view === 'inventory' && inventoryReady && (
             <div className="animate-in fade-in duration-150">
               <Suspense fallback={<RouteLoader />}>
                 <InventoryModule
@@ -5198,51 +4777,6 @@ export default function App() {
 
           {/* Alert View - now integrated as a main view */}
 
-          {/* Edit Transaction Dialog */}
-          <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-            <DialogContent className="sm:max-w-[680px]">
-              <DialogHeader>
-                <DialogTitle>Editar Transacción</DialogTitle>
-                <DialogDescription>
-                  Modifica los detalles de la transacción.
-                </DialogDescription>
-              </DialogHeader>
-              {editingTransaction && (
-                <TransactionForm 
-                  onSubmit={handleUpdateTransaction} 
-                  config={config} 
-                  providers={providers}
-                  bankAccounts={bankAccountsForForms}
-                  sedesCatalog={sedesForUserForms}
-                  areasCatalog={commercialAreas}
-                  initialData={editingTransaction}
-                  onCancel={() => setIsEditDialogOpen(false)}
-                />
-              )}
-            </DialogContent>
-          </Dialog>
-
-          <Dialog open={isTransactionImporterOpen} onOpenChange={setIsTransactionImporterOpen}>
-            <DialogContent className="sm:max-w-[840px] max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Importar transacciones desde Excel</DialogTitle>
-                <DialogDescription>
-                  Descarga la plantilla actualizada o carga el archivo histórico de ingresos y egresos.
-                </DialogDescription>
-              </DialogHeader>
-              <TransactionImporter
-                onImport={async (items) => {
-                  await handleImportTransactions(items);
-                  setIsTransactionImporterOpen(false);
-                }}
-                config={config}
-                sedesCatalog={sedesForUserForms}
-                providers={providers}
-                bankAccounts={bankAccountsForForms}
-                canManageHistoricalImport={hasPermission('Transacciones')}
-              />
-            </DialogContent>
-          </Dialog>
         </Suspense>
           </>
           )}

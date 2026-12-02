@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from './loadXlsx';
 import type {
   InventoryAccountingOrigin,
   InventoryCategoryDef,
@@ -9,6 +9,9 @@ import type {
 } from '../types/inventory';
 import { generateEquipmentCode } from './inventoryCodeGenerator';
 import { applyEquipmentMaintenanceSync } from './inventoryData';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 export const INVENTORY_IMPORT_HEADERS = [
   'Código',
@@ -447,6 +450,7 @@ export async function parseInventoryImportFile(
     currentUserName?: string;
   }
 ): Promise<InventoryImportParseResult> {
+  XLSX = await loadXlsx();
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
   const sheetName =
@@ -497,10 +501,11 @@ export function applyInventoryImport(
   };
 }
 
-export function downloadInventoryImportTemplate(
+export async function downloadInventoryImportTemplate(
   categories: InventoryCategoryDef[],
   sedes: string[]
-): void {
+): Promise<void> {
+  XLSX = await loadXlsx();
   const sampleSede = sedes[0] || 'Central';
   const sampleCat = categories[0]?.label || 'TI / Cómputo';
   const sampleCat2 = categories[1]?.label || sampleCat;

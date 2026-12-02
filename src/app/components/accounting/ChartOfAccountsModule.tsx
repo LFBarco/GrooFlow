@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import type { AccountingLinkSettings, ChartOfAccountEntry, SystemSettings } from '../../types';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
@@ -57,6 +57,9 @@ import {
 import { viewToPath } from '../../routes';
 import { syncMappingsFromChart } from '../../utils/mgrPnlBridge';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 interface ChartOfAccountsModuleProps {
   chartOfAccounts: ChartOfAccountEntry[];
   onUpdateChart: (rows: ChartOfAccountEntry[], successMessage?: string) => Promise<boolean>;
@@ -351,7 +354,8 @@ export function ChartOfAccountsModule({
     });
   };
 
-  const downloadTemplate = () => {
+  const downloadTemplate = async () => {
+    XLSX = await loadXlsx();
     const sample = [
       {
         CUENTA: '601111',
@@ -385,7 +389,8 @@ export function ChartOfAccountsModule({
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
+      XLSX = await loadXlsx();
       try {
         const data = new Uint8Array(reader.result as ArrayBuffer);
         const wb = XLSX.read(data, { type: 'array' });
@@ -518,7 +523,8 @@ export function ChartOfAccountsModule({
     if (useServerPaging) await serverList.reload();
   };
 
-  const exportChartWithStarsoftHeaders = () => {
+  const exportChartWithStarsoftHeaders = async () => {
+    XLSX = await loadXlsx();
     const rows = chartOfAccounts.map((r) => ({
       CUENTA: r.code,
       DESCRIPCION: r.name,

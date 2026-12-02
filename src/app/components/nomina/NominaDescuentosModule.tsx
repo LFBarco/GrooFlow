@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Download, Loader2, Pencil, Plus, Search, Trash2, Undo2, UserRound } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import { toast } from 'sonner';
 
 import { useHrCollaborators } from '../../hooks/useHrCollaborators';
@@ -29,6 +29,9 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Textarea } from '../ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
@@ -113,7 +116,8 @@ function autorizacionLabel(v: boolean | null | undefined) {
   return 'Sin indicar';
 }
 
-function exportNominaExcel(items: NominaCaso[], asistencia?: AsistenciaSettings | null) {
+async function exportNominaExcel(items: NominaCaso[], asistencia?: AsistenciaSettings | null) {
+  XLSX = await loadXlsx();
   const headers = [
     'Nombre completo',
     'DNI',

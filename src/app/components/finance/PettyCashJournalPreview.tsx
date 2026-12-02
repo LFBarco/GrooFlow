@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
 import type {
   AccountingLinkSettings,
   ChartOfAccountEntry,
@@ -29,6 +29,9 @@ import {
   pettyCashExpenseInPreviewDateRange,
 } from '../../utils/accountingJournal';
 import { format } from 'date-fns';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 export interface PettyCashJournalPreviewProps {
   /** Todos los movimientos de caja chica (todos los responsables / sedes). */
@@ -82,7 +85,8 @@ export function PettyCashJournalPreview({
     [pettyCashTransactions]
   );
 
-  const exportPreviewExcel = () => {
+  const exportPreviewExcel = async () => {
+    XLSX = await loadXlsx();
     const rows = flattenJournalsToExportRows(previewBundles.filter((b) => b.lines.length > 0));
     if (rows.length === 0) {
       toast.error('No hay líneas para exportar (revisa fechas y cuentas configuradas).');

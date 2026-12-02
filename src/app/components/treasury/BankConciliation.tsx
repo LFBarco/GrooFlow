@@ -5,7 +5,10 @@ import { Check, X, ArrowRightLeft, FileSpreadsheet, CheckCircle2, Calendar } fro
 import { clsx } from 'clsx';
 import { formatCurrencyEs } from '../../utils/numberFormat';
 import { toast } from 'sonner';
-import * as XLSX from 'xlsx';
+import { loadXlsx, type XlsxModule } from '../../utils/loadXlsx';
+
+/** SheetJS bajo demanda: lo asigna cada función de exportar/importar (ver loadXlsx). */
+let XLSX: XlsxModule;
 
 interface BankConciliationProps {
   movements: BankMovement[];
@@ -38,7 +41,8 @@ function parseDate(v: unknown): Date {
 }
 
 function parseBankExtract(file: File): Promise<BankMovement[]> {
-  return file.arrayBuffer().then((buf) => {
+  return file.arrayBuffer().then(async (buf) => {
+    XLSX = await loadXlsx();
     const wb = XLSX.read(buf, { type: 'array', cellDates: true });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     if (!sheet) return [];
