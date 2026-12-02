@@ -40,6 +40,12 @@ export interface FleetVehicle {
   notes?: string;
   /** Próxima revisión técnica (fecha ISO yyyy-MM-dd) */
   technicalInspectionDue?: string;
+  /** Documento de revisión técnica (foto o PDF) adjunto al vehículo. */
+  technicalInspectionDocument?: FleetVehicleDocument;
+  /** Vencimiento de tarjeta de propiedad (fecha ISO yyyy-MM-dd) */
+  ownershipCardDue?: string;
+  /** Documento de tarjeta de propiedad (foto o PDF) adjunto al vehículo. */
+  ownershipCardDocument?: FleetVehicleDocument;
   /** SOAT / póliza (fecha ISO yyyy-MM-dd) */
   insuranceDue?: string;
   insuranceCompany?: string;
@@ -90,7 +96,10 @@ export interface FleetMaintenanceRecord {
   nextDueDate?: string;
   /** Próximo km sugerido */
   nextDueOdometerKm?: number;
+  /** Proforma / cotización adjunta (foto o PDF). */
+  proformaDocument?: FleetVehicleDocument;
   createdAt: string;
+  updatedAt?: string;
 }
 
 /** Producto cargado en el repostaje (gas = GNV). */

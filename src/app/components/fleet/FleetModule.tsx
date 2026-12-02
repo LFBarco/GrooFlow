@@ -19,6 +19,11 @@ import {
   Trash2,
   Settings,
   FileText,
+  Search,
+  X,
+  Eye,
+  Download,
+  Paperclip,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -44,6 +49,7 @@ import type {
   FleetMaintenanceKind,
   FleetMaintenanceRecord,
   FleetVehicle,
+  FleetVehicleDocument,
   FleetVehicleStatus,
 } from '../../types/fleet';
 import {
@@ -639,6 +645,13 @@ function FleetVehiclesSection({
       homeBase: form.homeBase?.trim() || undefined,
       notes: form.notes?.trim() || undefined,
       technicalInspectionDue: form.technicalInspectionDue || undefined,
+      technicalInspectionDocument: form.technicalInspectionDocument?.dataUrl
+        ? form.technicalInspectionDocument
+        : undefined,
+      ownershipCardDue: form.ownershipCardDue || undefined,
+      ownershipCardDocument: form.ownershipCardDocument?.dataUrl
+        ? form.ownershipCardDocument
+        : undefined,
       insuranceDue: form.insuranceDue || undefined,
       insuranceCompany: form.insuranceCompany?.trim() || undefined,
       soatDocument: form.soatDocument?.dataUrl ? form.soatDocument : undefined,
@@ -722,7 +735,13 @@ function FleetVehiclesSection({
                   )}
                 </p>
               )}
-              {(v.insuranceDue || v.technicalInspectionDue || v.soatDocument || v.insurancePolicyDocument) && (
+              {(v.insuranceDue ||
+                v.technicalInspectionDue ||
+                v.ownershipCardDue ||
+                v.soatDocument ||
+                v.insurancePolicyDocument ||
+                v.technicalInspectionDocument ||
+                v.ownershipCardDocument) && (
                 <div className="flex flex-wrap gap-2 pt-2">
                   {v.insuranceDue && (
                     <span className="rounded-md bg-teal-500/15 px-2 py-1 border border-teal-500/25 text-teal-700 dark:text-teal-200">
@@ -734,6 +753,11 @@ function FleetVehiclesSection({
                       Rev. técnica · {v.technicalInspectionDue}
                     </span>
                   )}
+                  {v.ownershipCardDue && (
+                    <span className="rounded-md bg-amber-500/15 px-2 py-1 border border-amber-500/25 text-amber-700 dark:text-amber-200">
+                      Tarj. propiedad · {v.ownershipCardDue}
+                    </span>
+                  )}
                   {v.soatDocument?.dataUrl ? (
                     <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-1 border border-emerald-500/25 text-emerald-700 dark:text-emerald-200">
                       <FileText className="h-3 w-3" /> SOAT adjunto
@@ -742,6 +766,16 @@ function FleetVehiclesSection({
                   {v.insurancePolicyDocument?.dataUrl ? (
                     <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/15 px-2 py-1 border border-violet-500/25 text-violet-700 dark:text-violet-200">
                       <FileText className="h-3 w-3" /> Póliza adjunta
+                    </span>
+                  ) : null}
+                  {v.technicalInspectionDocument?.dataUrl ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-1 border border-sky-500/25 text-sky-700 dark:text-sky-200">
+                      <FileText className="h-3 w-3" /> Rev. técnica adjunta
+                    </span>
+                  ) : null}
+                  {v.ownershipCardDocument?.dataUrl ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-1 border border-amber-500/25 text-amber-700 dark:text-amber-200">
+                      <FileText className="h-3 w-3" /> Tarj. propiedad adjunta
                     </span>
                   ) : null}
                 </div>
@@ -862,6 +896,10 @@ function FleetVehiclesSection({
               <Input type="date" value={(form.technicalInspectionDue || '').slice(0, 10)} onChange={(e) => setForm((f) => ({ ...f, technicalInspectionDue: e.target.value }))} />
             </div>
             <div className="space-y-1.5">
+              <Label className="text-slate-300">Venc. tarjeta de propiedad</Label>
+              <Input type="date" value={(form.ownershipCardDue || '').slice(0, 10)} onChange={(e) => setForm((f) => ({ ...f, ownershipCardDue: e.target.value }))} />
+            </div>
+            <div className="space-y-1.5">
               <Label className="text-slate-300">Próximo servicio KM</Label>
               <Input type="number" value={form.nextServiceKm ?? ''} onChange={(e) => setForm((f) => ({ ...f, nextServiceKm: Number(e.target.value) }))} />
             </div>
@@ -869,7 +907,7 @@ function FleetVehiclesSection({
               <Label className="text-slate-300">Próx. cambio aceite</Label>
               <Input type="date" value={(form.nextOilChangeDate || '').slice(0, 10)} onChange={(e) => setForm((f) => ({ ...f, nextOilChangeDate: e.target.value }))} />
             </div>
-            <div className="space-y-1.5 sm:col-span-2">
+            <div className="space-y-1.5">
               <Label className="text-slate-300">Aseguradora</Label>
               <Input value={form.insuranceCompany ?? ''} onChange={(e) => setForm((f) => ({ ...f, insuranceCompany: e.target.value }))} />
             </div>
@@ -878,6 +916,20 @@ function FleetVehiclesSection({
               hint="Foto o PDF del SOAT vigente del vehículo."
               value={form.soatDocument}
               onChange={(doc) => setForm((f) => ({ ...f, soatDocument: doc }))}
+              disabled={!(canAdd || canEdit)}
+            />
+            <FleetVehicleDocumentField
+              label="Revisión técnica"
+              hint="Foto o PDF del certificado de inspección técnica vehicular."
+              value={form.technicalInspectionDocument}
+              onChange={(doc) => setForm((f) => ({ ...f, technicalInspectionDocument: doc }))}
+              disabled={!(canAdd || canEdit)}
+            />
+            <FleetVehicleDocumentField
+              label="Tarjeta de propiedad"
+              hint="Foto o PDF de la tarjeta de identificación vehicular (SUNARP)."
+              value={form.ownershipCardDocument}
+              onChange={(doc) => setForm((f) => ({ ...f, ownershipCardDocument: doc }))}
               disabled={!(canAdd || canEdit)}
             />
             <FleetVehicleDocumentField
@@ -931,6 +983,7 @@ function FleetMaintenanceSection({
   workshopProviders?: Provider[];
 }) {
   const [open, setOpen] = useState(false);
+  const [editingRec, setEditingRec] = useState<FleetMaintenanceRecord | null>(null);
   const [vehicleId, setVehicleId] = useState('');
   const [location, setLocation] = useState('');
   const [kind, setKind] = useState<FleetMaintenanceKind>('preventive');
@@ -942,6 +995,19 @@ function FleetMaintenanceSection({
   const [labor, setLabor] = useState<number>(0);
   const [partsCost, setPartsCost] = useState<number>(0);
   const [partsTxt, setPartsTxt] = useState('');
+  const [nextDueDate, setNextDueDate] = useState('');
+  const [nextDueOdometerKm, setNextDueOdometerKm] = useState<string>('');
+  const [proformaDocument, setProformaDocument] = useState<FleetVehicleDocument | undefined>(undefined);
+  const [previewDoc, setPreviewDoc] = useState<FleetVehicleDocument | null>(null);
+
+  // Filtros
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterVehicleId, setFilterVehicleId] = useState('all');
+  const [filterKind, setFilterKind] = useState<'all' | FleetMaintenanceKind>('all');
+  const [filterSede, setFilterSede] = useState('all');
+  const [filterWorkshop, setFilterWorkshop] = useState('all');
+  const [filterDateFrom, setFilterDateFrom] = useState('');
+  const [filterDateTo, setFilterDateTo] = useState('');
 
   const { resolvedDefault } = useFleetSedeOptions(visibleSedes, defaultHomeBase, location);
 
@@ -949,21 +1015,79 @@ function FleetMaintenanceSection({
     const loc = (location || resolvedDefault).trim();
     if (!loc) return dataset.vehicles;
     const atBase = dataset.vehicles.filter((v) => (v.homeBase || '').trim() === loc);
+    if (editingRec) {
+      const currentV = dataset.vehicles.find((v) => v.id === vehicleId);
+      if (currentV && !atBase.some((v) => v.id === currentV.id)) {
+        return atBase.length > 0 ? [currentV, ...atBase] : dataset.vehicles;
+      }
+    }
     return atBase.length > 0 ? atBase : dataset.vehicles;
-  }, [dataset.vehicles, location, resolvedDefault]);
+  }, [dataset.vehicles, location, resolvedDefault, editingRec, vehicleId]);
+
+  const formatPartsToText = (parts?: FleetMaintenanceRecord['parts']) => {
+    if (!parts || parts.length === 0) return '';
+    return parts
+      .map((p) => {
+        const qty = Number(p.qty) || 1;
+        const unit = Number(p.unitCost) || 0;
+        if (unit > 0) return `${p.name} x${qty} @${unit}`;
+        if (qty > 1) return `${p.name} x${qty}`;
+        return p.name;
+      })
+      .join('\n');
+  };
 
   const openDialog = () => {
+    setEditingRec(null);
     const sede = resolvedDefault;
     setLocation(sede);
     const candidates = dataset.vehicles.filter((v) => (v.homeBase || '').trim() === sede);
     const first = (candidates[0] ?? dataset.vehicles[0])?.id ?? '';
     setVehicleId(first);
+    setKind('preventive');
+    setDateStr(format(new Date(), 'yyyy-MM-dd'));
     setOdometer(dataset.vehicles.find((v) => v.id === first)?.currentOdometerKm ?? 0);
+    setWorkshopProviderId('');
+    setWorkshop('');
+    setDescription('');
+    setLabor(0);
+    setPartsCost(0);
+    setPartsTxt('');
+    setNextDueDate('');
+    setNextDueOdometerKm('');
+    setProformaDocument(undefined);
+    setOpen(true);
+  };
+
+  const openEditDialog = (rec: FleetMaintenanceRecord) => {
+    setEditingRec(rec);
+    const v = dataset.vehicles.find((x) => x.id === rec.vehicleId);
+    setLocation(rec.location || v?.homeBase || resolvedDefault);
+    setVehicleId(rec.vehicleId);
+    setKind(rec.kind);
+    setDateStr((rec.date || '').slice(0, 10) || format(new Date(), 'yyyy-MM-dd'));
+    setOdometer(Number(rec.odometerKm) || 0);
+    const matchedProvider =
+      (rec.workshopProviderId && workshopProviders.find((p) => p.id === rec.workshopProviderId)) ||
+      (rec.workshopName
+        ? workshopProviders.find(
+            (p) => p.name.trim().toLowerCase() === rec.workshopName!.trim().toLowerCase()
+          )
+        : undefined);
+    setWorkshopProviderId(matchedProvider?.id ?? '');
+    setWorkshop(rec.workshopName ?? '');
+    setDescription(rec.description ?? '');
+    setLabor(Number(rec.laborCost) || 0);
+    setPartsCost(Number(rec.partsCost) || 0);
+    setPartsTxt(formatPartsToText(rec.parts));
+    setNextDueDate((rec.nextDueDate || '').slice(0, 10));
+    setNextDueOdometerKm(rec.nextDueOdometerKm != null ? String(rec.nextDueOdometerKm) : '');
+    setProformaDocument(rec.proformaDocument?.dataUrl ? rec.proformaDocument : undefined);
     setOpen(true);
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || editingRec) return;
     if (!vehicleId && vehiclesForSede[0]) {
       setVehicleId(vehiclesForSede[0].id);
       setOdometer(vehiclesForSede[0].currentOdometerKm);
@@ -971,7 +1095,7 @@ function FleetMaintenanceSection({
       setVehicleId(vehiclesForSede[0].id);
       setOdometer(vehiclesForSede[0].currentOdometerKm);
     }
-  }, [open, vehicleId, vehiclesForSede]);
+  }, [open, editingRec, vehicleId, vehiclesForSede]);
 
   const parseParts = (): { name: string; qty: number; unitCost: number }[] => {
     const lines = partsTxt.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -989,7 +1113,15 @@ function FleetMaintenanceSection({
     return out;
   };
 
+  const computedPartsTotal = useMemo(() => {
+    const parsed = parseParts();
+    return parsed.reduce((acc, p) => acc + (Number(p.qty) || 0) * (Number(p.unitCost) || 0), 0);
+  }, [partsTxt]);
+
+  const canSaveModal = editingRec ? canEdit : canAdd;
+
   const submit = async () => {
+    if (!canSaveModal) return;
     const v = dataset.vehicles.find((x) => x.id === vehicleId);
     if (!v) {
       toast.error('Seleccione un vehículo.');
@@ -1003,8 +1135,9 @@ function FleetMaintenanceSection({
     const workshopLabel =
       selectedWorkshop?.name?.trim() || workshop.trim() || undefined;
     const now = new Date().toISOString();
+    const parsedNextKm = nextDueOdometerKm.trim() ? Number(nextDueOdometerKm) : undefined;
     const rec: FleetMaintenanceRecord = {
-      id: newId('fm'),
+      id: editingRec?.id ?? newId('fm'),
       vehicleId: v.id,
       kind,
       date: dateStr,
@@ -1013,23 +1146,39 @@ function FleetMaintenanceSection({
       workshopProviderId: selectedWorkshop?.id,
       location: location.trim() || resolvedDefault,
       description: description.trim(),
-      laborCost: labor,
-      partsCost,
+      laborCost: Number(labor) || 0,
+      partsCost: Number(partsCost) || 0,
       parts: parseParts(),
-      createdAt: now,
+      nextDueDate: nextDueDate.trim() || undefined,
+      nextDueOdometerKm:
+        parsedNextKm != null && Number.isFinite(parsedNextKm) && parsedNextKm > 0
+          ? parsedNextKm
+          : undefined,
+      proformaDocument: proformaDocument?.dataUrl ? proformaDocument : undefined,
+      createdAt: editingRec?.createdAt ?? now,
+      updatedAt: editingRec ? now : undefined,
     };
     const next: FleetDataset = {
       ...dataset,
-      maintenance: [rec, ...dataset.maintenance],
+      maintenance: editingRec
+        ? dataset.maintenance.map((m) => (m.id === editingRec.id ? rec : m))
+        : [rec, ...dataset.maintenance],
       vehicles: dataset.vehicles.map((x) =>
         x.id === v.id ? { ...x, currentOdometerKm: Math.max(x.currentOdometerKm, odometer), updatedAt: now } : x
       ),
     };
-    const ok = await applyFleetDatasetChange(setDataset, onPersistDataset, next, 'Mantenimiento registrado.');
+    const ok = await applyFleetDatasetChange(
+      setDataset,
+      onPersistDataset,
+      next,
+      editingRec ? 'Mantenimiento actualizado.' : 'Mantenimiento registrado.'
+    );
     if (ok) {
       setOpen(false);
+      setEditingRec(null);
       setVehicleId('');
       setDescription('');
+      setProformaDocument(undefined);
     }
   };
 
@@ -1042,15 +1191,166 @@ function FleetMaintenanceSection({
     await applyFleetDatasetChange(setDataset, onPersistDataset, next, 'Mantenimiento eliminado.');
   };
 
-  const rows = useMemo(
-    () =>
-      [...dataset.maintenance].sort(
-        (a, b) => parseISO(b.date).getTime() - parseISO(a.date).getTime()
-      ),
-    [dataset.maintenance]
+  const vehicleById = useMemo(
+    () => new Map(dataset.vehicles.map((v) => [v.id, v])),
+    [dataset.vehicles]
   );
+
+  const availableSedes = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of dataset.maintenance) {
+      const s = (m.location || vehicleById.get(m.vehicleId)?.homeBase || '').trim();
+      if (s) set.add(s);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'es'));
+  }, [dataset.maintenance, vehicleById]);
+
+  const availableWorkshops = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of dataset.maintenance) {
+      const w = (m.workshopName || '').trim();
+      if (w) set.add(w);
+    }
+    return [...set].sort((a, b) => a.localeCompare(b, 'es'));
+  }, [dataset.maintenance]);
+
+  const rows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...dataset.maintenance]
+      .filter((r) => {
+        if (filterVehicleId !== 'all' && r.vehicleId !== filterVehicleId) return false;
+        if (filterKind !== 'all' && r.kind !== filterKind) return false;
+        const sede = (r.location || vehicleById.get(r.vehicleId)?.homeBase || '').trim();
+        if (filterSede !== 'all' && sede !== filterSede) return false;
+        const wName = (r.workshopName || '').trim();
+        if (filterWorkshop !== 'all' && wName !== filterWorkshop) return false;
+        const d = (r.date || '').slice(0, 10);
+        if (filterDateFrom && d < filterDateFrom) return false;
+        if (filterDateTo && d > filterDateTo) return false;
+        if (q) {
+          const v = vehicleById.get(r.vehicleId);
+          const haystack = [
+            v?.plate,
+            v?.brand,
+            v?.model,
+            r.workshopName,
+            r.location,
+            r.description,
+            ...(r.parts || []).map((p) => p.name),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => parseISO(b.date).getTime() - parseISO(a.date).getTime());
+  }, [
+    dataset.maintenance,
+    vehicleById,
+    searchQuery,
+    filterVehicleId,
+    filterKind,
+    filterSede,
+    filterWorkshop,
+    filterDateFrom,
+    filterDateTo,
+  ]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+      filterVehicleId !== 'all' ||
+      filterKind !== 'all' ||
+      filterSede !== 'all' ||
+      filterWorkshop !== 'all' ||
+      filterDateFrom ||
+      filterDateTo
+  );
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setFilterVehicleId('all');
+    setFilterKind('all');
+    setFilterSede('all');
+    setFilterWorkshop('all');
+    setFilterDateFrom('');
+    setFilterDateTo('');
+  };
+
+  const summary = useMemo(() => {
+    let totalAmount = 0;
+    let prevCount = 0;
+    let prevAmount = 0;
+    let corrCount = 0;
+    let corrAmount = 0;
+    let withProforma = 0;
+    for (const r of rows) {
+      const tot = (Number(r.laborCost) || 0) + (Number(r.partsCost) || 0);
+      totalAmount += tot;
+      if (r.kind === 'preventive') {
+        prevCount += 1;
+        prevAmount += tot;
+      } else {
+        corrCount += 1;
+        corrAmount += tot;
+      }
+      if (r.proformaDocument?.dataUrl) withProforma += 1;
+    }
+    return { totalAmount, prevCount, prevAmount, corrCount, corrAmount, withProforma };
+  }, [rows]);
+
+  const exportMaintenanceExcel = async () => {
+    if (rows.length === 0) {
+      toast.info('No hay mantenimientos para exportar.');
+      return;
+    }
+    try {
+      const XLSX: XlsxModule = await loadXlsx();
+      const data = rows.map((r) => {
+        const v = vehicleById.get(r.vehicleId);
+        const laborVal = Number(r.laborCost) || 0;
+        const partsVal = Number(r.partsCost) || 0;
+        return {
+          Fecha: r.date,
+          Placa: v?.plate ?? r.vehicleId,
+          Vehículo: v ? `${v.brand} ${v.model}` : '—',
+          Tipo: r.kind === 'preventive' ? 'Preventivo' : 'Correctivo',
+          Sede: r.location || v?.homeBase || '—',
+          Taller: r.workshopName || '—',
+          'Odómetro (km)': r.odometerKm || 0,
+          Descripción: r.description,
+          'Mano de obra (S/)': laborVal,
+          'Repuestos (S/)': partsVal,
+          'Importe Total (S/)': laborVal + partsVal,
+          'Próx. control': r.nextDueDate || '—',
+          Proforma: r.proformaDocument?.fileName || 'Sin adjunto',
+        };
+      });
+      const ws = XLSX.utils.json_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Mantenimientos');
+      XLSX.writeFile(wb, `flota_mantenimientos_${format(new Date(), 'yyyyMMdd')}.xlsx`);
+      toast.success(`Exportados ${rows.length} mantenimiento(s) a Excel.`);
+    } catch {
+      toast.error('No se pudo exportar a Excel.');
+    }
+  };
+
   const [maintPage, setMaintPage] = useState(1);
   const [maintPageSize, setMaintPageSize] = useState(25);
+  useEffect(() => {
+    setMaintPage(1);
+  }, [
+    searchQuery,
+    filterVehicleId,
+    filterKind,
+    filterSede,
+    filterWorkshop,
+    filterDateFrom,
+    filterDateTo,
+    maintPageSize,
+  ]);
   const maintTotalPages = Math.max(1, Math.ceil(rows.length / maintPageSize));
   useEffect(() => {
     setMaintPage((p) => Math.min(p, maintTotalPages));
@@ -1060,16 +1360,167 @@ function FleetMaintenanceSection({
     return rows.slice(start, start + maintPageSize);
   }, [rows, maintPage, maintPageSize]);
 
+  const isDocPdf = (doc: FleetVehicleDocument | null) =>
+    Boolean(
+      doc &&
+        ((doc.mimeType || '').toLowerCase().includes('pdf') ||
+          doc.dataUrl.startsWith('data:application/pdf') ||
+          /\.pdf$/i.test(doc.fileName || ''))
+    );
+
   return (
     <>
-      <div className="flex justify-end mb-3">
-        {canAdd ? (
-          <Button onClick={openDialog} className="gap-2" disabled={!dataset.vehicles.length}>
-            <Plus className="h-4 w-4" />
-            Registrar mantenimiento
-          </Button>
-        ) : null}
+      <div className="space-y-3 mb-3">
+        {/* Resumen dinámico */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Registros</p>
+            <p className="text-xl font-bold tabular-nums text-foreground">{rows.length}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {hasActiveFilters ? `de ${dataset.maintenance.length} totales` : `${summary.withProforma} con proforma`}
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Importe total</p>
+            <p className="text-xl font-bold tabular-nums text-teal-600 dark:text-teal-300">
+              {formatCurrencyEs(summary.totalAmount)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Promedio: {rows.length ? formatCurrencyEs(summary.totalAmount / rows.length) : 'S/ 0.00'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Preventivos</p>
+            <p className="text-xl font-bold tabular-nums text-foreground">{summary.prevCount}</p>
+            <p className="text-[11px] text-muted-foreground">{formatCurrencyEs(summary.prevAmount)}</p>
+          </div>
+          <div className="rounded-xl border border-border bg-card px-3.5 py-2.5">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Correctivos</p>
+            <p className="text-xl font-bold tabular-nums text-foreground">{summary.corrCount}</p>
+            <p className="text-[11px] text-muted-foreground">{formatCurrencyEs(summary.corrAmount)}</p>
+          </div>
+        </div>
+
+        {/* Barra de filtros y acciones */}
+        <div className="rounded-xl border border-border bg-card/80 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar por placa, taller, descripción o repuesto…"
+                className="pl-8 h-9"
+              />
+            </div>
+            <Select value={filterVehicleId} onValueChange={setFilterVehicleId}>
+              <SelectTrigger className="w-[170px] h-9">
+                <SelectValue placeholder="Vehículo" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos los vehículos</SelectItem>
+                {dataset.vehicles.map((v) => (
+                  <SelectItem key={v.id} value={v.id}>
+                    {v.plate} — {v.brand}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={filterKind}
+              onValueChange={(v) => setFilterKind(v as 'all' | FleetMaintenanceKind)}
+            >
+              <SelectTrigger className="w-[140px] h-9">
+                <SelectValue placeholder="Tipo" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todos los tipos</SelectItem>
+                <SelectItem value="preventive">Preventivo</SelectItem>
+                <SelectItem value="corrective">Correctivo</SelectItem>
+              </SelectContent>
+            </Select>
+            {availableSedes.length > 0 ? (
+              <Select value={filterSede} onValueChange={setFilterSede}>
+                <SelectTrigger className="w-[155px] h-9">
+                  <SelectValue placeholder="Sede" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todas las sedes</SelectItem>
+                  {availableSedes.map((s) => (
+                    <SelectItem key={s} value={s}>
+                      {s}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+            {availableWorkshops.length > 0 ? (
+              <Select value={filterWorkshop} onValueChange={setFilterWorkshop}>
+                <SelectTrigger className="w-[165px] h-9">
+                  <SelectValue placeholder="Taller" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos los talleres</SelectItem>
+                  {availableWorkshops.map((w) => (
+                    <SelectItem key={w} value={w}>
+                      {w}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span>Desde</span>
+                <Input
+                  type="date"
+                  value={filterDateFrom}
+                  onChange={(e) => setFilterDateFrom(e.target.value)}
+                  className="h-8 w-[140px] text-xs"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span>Hasta</span>
+                <Input
+                  type="date"
+                  value={filterDateTo}
+                  onChange={(e) => setFilterDateTo(e.target.value)}
+                  className="h-8 w-[140px] text-xs"
+                />
+              </div>
+              {hasActiveFilters ? (
+                <Button type="button" variant="ghost" size="sm" className="h-8 gap-1 text-xs" onClick={clearFilters}>
+                  <X className="h-3.5 w-3.5" />
+                  Limpiar filtros
+                </Button>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5"
+                onClick={() => void exportMaintenanceExcel()}
+                disabled={rows.length === 0}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Exportar Excel
+              </Button>
+              {canAdd ? (
+                <Button onClick={openDialog} className="h-9 gap-2 bg-teal-600 hover:bg-teal-500" disabled={!dataset.vehicles.length}>
+                  <Plus className="h-4 w-4" />
+                  Registrar mantenimiento
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </div>
       </div>
+
       <ScrollArea className="h-[min(520px,70vh)] rounded-xl border border-border bg-card">
         <Table>
           <TableHeader className="sticky top-0 bg-muted/80 backdrop-blur-sm z-[1]">
@@ -1078,44 +1529,106 @@ function FleetMaintenanceSection({
               <TableHead>Vehículo</TableHead>
               <TableHead>Tipo</TableHead>
               <TableHead>Sede</TableHead>
+              <TableHead>Taller</TableHead>
               <TableHead>Descripción</TableHead>
-              <TableHead className="text-right">Costo tot.</TableHead>
-              <TableHead className="w-10" />
+              <TableHead>Proforma</TableHead>
+              <TableHead className="text-right">Importe</TableHead>
+              <TableHead className="w-[84px] text-right">Acciones</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {pagedRows.map((r) => {
-              const v = dataset.vehicles.find((x) => x.id === r.vehicleId);
-              const tot = Number(r.laborCost) + Number(r.partsCost);
-              return (
-                <TableRow key={r.id} className="border-border text-foreground">
-                  <TableCell>{r.date}</TableCell>
-                  <TableCell className="font-mono">{v?.plate ?? r.vehicleId}</TableCell>
-                  <TableCell>
-                    <Badge variant="secondary" className={r.kind === 'preventive' ? 'bg-teal-500/20 text-teal-700 dark:text-teal-200' : ''}>
-                      {r.kind === 'preventive' ? 'Preventivo' : 'Correctivo'}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{r.location || v?.homeBase || '—'}</TableCell>
-                  <TableCell className="max-w-[240px] truncate text-muted-foreground">{r.description}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatMoneyStr(tot)}</TableCell>
-                  <TableCell className="text-right">
-                    {canDelete ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-500/10"
-                        onClick={() => void removeMaintenance(r)}
-                        title="Eliminar mantenimiento"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+            {pagedRows.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={9} className="h-24 text-center text-sm text-muted-foreground">
+                  {hasActiveFilters
+                    ? 'No se encontraron mantenimientos con los filtros aplicados.'
+                    : 'Aún no hay mantenimientos registrados.'}
+                </TableCell>
+              </TableRow>
+            ) : (
+              pagedRows.map((r) => {
+                const v = vehicleById.get(r.vehicleId);
+                const laborVal = Number(r.laborCost) || 0;
+                const partsVal = Number(r.partsCost) || 0;
+                const tot = laborVal + partsVal;
+                return (
+                  <TableRow key={r.id} className="border-border text-foreground">
+                    <TableCell className="whitespace-nowrap">{r.date}</TableCell>
+                    <TableCell>
+                      <div className="font-mono font-medium">{v?.plate ?? r.vehicleId}</div>
+                      {r.odometerKm > 0 ? (
+                        <div className="text-[11px] text-muted-foreground tabular-nums">
+                          {r.odometerKm.toLocaleString('es-PE')} km
+                        </div>
+                      ) : null}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary" className={r.kind === 'preventive' ? 'bg-teal-500/20 text-teal-700 dark:text-teal-200' : 'bg-amber-500/20 text-amber-700 dark:text-amber-200'}>
+                        {r.kind === 'preventive' ? 'Preventivo' : 'Correctivo'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">{r.location || v?.homeBase || '—'}</TableCell>
+                    <TableCell className="max-w-[180px] truncate font-medium" title={r.workshopName || ''}>
+                      {r.workshopName || '—'}
+                    </TableCell>
+                    <TableCell className="max-w-[260px]" title={r.description}>
+                      <div className="line-clamp-2 text-muted-foreground">{r.description}</div>
+                    </TableCell>
+                    <TableCell>
+                      {r.proformaDocument?.dataUrl ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-xs gap-1"
+                          onClick={() => setPreviewDoc(r.proformaDocument!)}
+                          title={r.proformaDocument.fileName}
+                        >
+                          <Paperclip className="h-3.5 w-3.5 text-teal-600 dark:text-teal-300" />
+                          Ver
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums whitespace-nowrap">
+                      <div className="font-semibold">{formatCurrencyEs(tot)}</div>
+                      {laborVal > 0 && partsVal > 0 ? (
+                        <div className="text-[10px] text-muted-foreground">
+                          MO {formatMoneyStr(laborVal)} · Rep {formatMoneyStr(partsVal)}
+                        </div>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-0.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                          onClick={() => openEditDialog(r)}
+                          title={canEdit ? 'Editar mantenimiento' : 'Ver detalle'}
+                        >
+                          {canEdit ? <Pencil className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </Button>
+                        {canDelete ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-red-500 hover:text-red-600 hover:bg-red-500/10"
+                            onClick={() => void removeMaintenance(r)}
+                            title="Eliminar mantenimiento"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })
+            )}
           </TableBody>
         </Table>
       </ScrollArea>
@@ -1150,11 +1663,60 @@ function FleetMaintenanceSection({
         </div>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto max-w-lg">
+      {/* Visor rápido de proforma desde la tabla */}
+      {previewDoc?.dataUrl ? (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewDoc.fileName}
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div
+            className="relative flex max-h-[92vh] w-[min(96vw,56rem)] flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <p className="min-w-0 truncate text-sm font-medium">{previewDoc.fileName}</p>
+              <div className="flex shrink-0 gap-2">
+                <Button type="button" size="sm" variant="outline" asChild>
+                  <a href={previewDoc.dataUrl} download={previewDoc.fileName}>
+                    <Download className="mr-1 h-3.5 w-3.5" />
+                    Descargar
+                  </a>
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setPreviewDoc(null)}>
+                  Cerrar
+                </Button>
+              </div>
+            </div>
+            <div className="flex min-h-[50vh] flex-1 items-center justify-center overflow-auto rounded-lg bg-muted/30 p-2">
+              {isDocPdf(previewDoc) ? (
+                <iframe title={previewDoc.fileName} src={previewDoc.dataUrl} className="h-[70vh] w-full rounded-md bg-white" />
+              ) : (
+                <img
+                  src={previewDoc.dataUrl}
+                  alt={previewDoc.fileName}
+                  className="max-h-[75vh] max-w-full object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <Dialog open={open} onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setEditingRec(null);
+      }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto max-w-xl">
           <DialogHeader>
-            <DialogTitle>Mantenimiento preventivo / correctivo</DialogTitle>
-            <DialogDescription>Registrar costos y repuestos (una línea por repuesto).</DialogDescription>
+            <DialogTitle>
+              {editingRec ? 'Editar mantenimiento' : 'Mantenimiento preventivo / correctivo'}
+            </DialogTitle>
+            <DialogDescription>
+              Registra taller, costos, repuestos (una línea por repuesto) y proforma adjunta.
+            </DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
             <FleetSedeField
@@ -1168,10 +1730,11 @@ function FleetMaintenanceSection({
               <Label>Vehículo</Label>
               <Select
                 value={vehicleId}
+                disabled={!canSaveModal}
                 onValueChange={(id) => {
                   setVehicleId(id);
                   const v = dataset.vehicles.find((x) => x.id === id);
-                  if (v) setOdometer(v.currentOdometerKm);
+                  if (v && !editingRec) setOdometer(v.currentOdometerKm);
                 }}
               >
                 <SelectTrigger><SelectValue placeholder="Seleccione" /></SelectTrigger>
@@ -1185,16 +1748,16 @@ function FleetMaintenanceSection({
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
                 <Label>Fecha</Label>
-                <Input type="date" value={dateStr} onChange={(e) => setDateStr(e.target.value)} />
+                <Input type="date" value={dateStr} disabled={!canSaveModal} onChange={(e) => setDateStr(e.target.value)} />
               </div>
               <div className="space-y-1.5">
                 <Label>Odómetro (km)</Label>
-                <Input type="number" value={odometer || ''} onChange={(e) => setOdometer(Number(e.target.value))} />
+                <Input type="number" value={odometer || ''} disabled={!canSaveModal} onChange={(e) => setOdometer(Number(e.target.value))} />
               </div>
             </div>
             <div className="space-y-1.5">
               <Label>Tipo</Label>
-              <Select value={kind} onValueChange={(v) => setKind(v as FleetMaintenanceKind)}>
+              <Select value={kind} disabled={!canSaveModal} onValueChange={(v) => setKind(v as FleetMaintenanceKind)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="preventive">Preventivo</SelectItem>
@@ -1205,35 +1768,47 @@ function FleetMaintenanceSection({
             <div className="space-y-1.5">
               <Label>Taller (proveedores de mant. vehicular)</Label>
               {workshopProviders.length > 0 ? (
-                <Select
-                  value={workshopProviderId || '__none__'}
-                  onValueChange={(id) => {
-                    if (id === '__none__') {
-                      setWorkshopProviderId('');
-                      setWorkshop('');
-                      return;
-                    }
-                    setWorkshopProviderId(id);
-                    const p = workshopProviders.find((x) => x.id === id);
-                    setWorkshop(p?.name ?? '');
-                  }}
-                >
-                  <SelectTrigger data-testid="fleet-workshop-select">
-                    <SelectValue placeholder="Seleccionar taller / proveedor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Sin taller</SelectItem>
-                    {workshopProviders.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                        {p.accountingAccount ? ` · cta ${p.accountingAccount}` : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="space-y-2">
+                  <Select
+                    value={workshopProviderId || '__none__'}
+                    disabled={!canSaveModal}
+                    onValueChange={(id) => {
+                      if (id === '__none__') {
+                        setWorkshopProviderId('');
+                        setWorkshop('');
+                        return;
+                      }
+                      setWorkshopProviderId(id);
+                      const p = workshopProviders.find((x) => x.id === id);
+                      setWorkshop(p?.name ?? '');
+                    }}
+                  >
+                    <SelectTrigger data-testid="fleet-workshop-select">
+                      <SelectValue placeholder="Seleccionar taller / proveedor" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Sin taller (o escribir manual)</SelectItem>
+                      {workshopProviders.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>
+                          {p.name}
+                          {p.accountingAccount ? ` · cta ${p.accountingAccount}` : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {!workshopProviderId ? (
+                    <Input
+                      value={workshop}
+                      disabled={!canSaveModal}
+                      onChange={(e) => setWorkshop(e.target.value)}
+                      placeholder="Nombre de taller manual (opcional)"
+                    />
+                  ) : null}
+                </div>
               ) : (
                 <Input
                   value={workshop}
+                  disabled={!canSaveModal}
                   onChange={(e) => setWorkshop(e.target.value)}
                   placeholder="No hay talleres filtrados — escribe el nombre"
                 />
@@ -1245,31 +1820,72 @@ function FleetMaintenanceSection({
             </div>
             <div className="space-y-1.5">
               <Label>Descripción *</Label>
-              <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
+              <Textarea value={description} disabled={!canSaveModal} onChange={(e) => setDescription(e.target.value)} rows={3} />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
                 <Label>Mano de obra (S/)</Label>
-                <Input type="number" value={labor || ''} onChange={(e) => setLabor(Number(e.target.value))} />
+                <Input type="number" step="0.01" value={labor || ''} disabled={!canSaveModal} onChange={(e) => setLabor(Number(e.target.value))} />
               </div>
               <div className="space-y-1.5">
-                <Label>Costo repuestos (S/) total opcional</Label>
-                <Input type="number" value={partsCost || ''} onChange={(e) => setPartsCost(Number(e.target.value))} />
+                <div className="flex items-center justify-between gap-2">
+                  <Label>Costo repuestos (S/)</Label>
+                  {computedPartsTotal > 0 && canSaveModal ? (
+                    <button
+                      type="button"
+                      className="text-[11px] text-teal-600 dark:text-teal-300 hover:underline"
+                      onClick={() => setPartsCost(Number(computedPartsTotal.toFixed(2)))}
+                    >
+                      Usar detalle ({formatCurrencyEs(computedPartsTotal)})
+                    </button>
+                  ) : null}
+                </div>
+                <Input type="number" step="0.01" value={partsCost || ''} disabled={!canSaveModal} onChange={(e) => setPartsCost(Number(e.target.value))} />
               </div>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-sm">
+              <span className="text-muted-foreground">Importe total</span>
+              <span className="font-semibold tabular-nums text-foreground">
+                {formatCurrencyEs((Number(labor) || 0) + (Number(partsCost) || 0))}
+              </span>
             </div>
             <div className="space-y-1.5">
               <Label>Detalle repuestos (opcional)</Label>
               <Textarea
                 placeholder={`Filtro x1 @45\nAceite x4 @12`}
                 value={partsTxt}
+                disabled={!canSaveModal}
                 onChange={(e) => setPartsTxt(e.target.value)}
                 rows={3}
               />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1.5">
+                <Label>Próx. control (fecha, opcional)</Label>
+                <Input type="date" value={nextDueDate} disabled={!canSaveModal} onChange={(e) => setNextDueDate(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Próx. control (km, opcional)</Label>
+                <Input type="number" value={nextDueOdometerKm} disabled={!canSaveModal} onChange={(e) => setNextDueOdometerKm(e.target.value)} placeholder="Ej. 55000" />
+              </div>
+            </div>
+            <FleetVehicleDocumentField
+              label="Proforma / cotización (foto o PDF)"
+              hint="Adjunta la proforma, presupuesto o comprobante del mantenimiento."
+              value={proformaDocument}
+              onChange={setProformaDocument}
+              disabled={!canSaveModal}
+            />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
-            <Button onClick={submit}>Registrar</Button>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              {canSaveModal ? 'Cancelar' : 'Cerrar'}
+            </Button>
+            {canSaveModal ? (
+              <Button onClick={submit} className="bg-teal-600 hover:bg-teal-500">
+                {editingRec ? 'Guardar cambios' : 'Registrar'}
+              </Button>
+            ) : null}
           </DialogFooter>
         </DialogContent>
       </Dialog>

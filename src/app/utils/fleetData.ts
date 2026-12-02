@@ -655,6 +655,7 @@ export function buildFleetAlerts(ds: FleetDataset): FleetComputedAlert[] {
   for (const v of ds.vehicles) {
     addDue('insurance', v, `SOAT / seguro (${v.insuranceCompany || 'póliza'})`, v.insuranceDue);
     addDue('technical', v, 'Revisión técnica ambiental', v.technicalInspectionDue);
+    addDue('general', v, 'Tarjeta de propiedad', v.ownershipCardDue);
     addDue('service', v, 'Cambio aceite rutina', v.nextOilChangeDate);
 
     if (v.nextServiceKm != null && v.currentOdometerKm >= v.nextServiceKm - 500) {
