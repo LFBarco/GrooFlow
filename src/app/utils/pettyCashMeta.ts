@@ -143,6 +143,43 @@ export function stripPettyCashMetaForSystemKv(settings: SystemSettings): SystemS
   };
 }
 
+/**
+ * Un guardado que deja cierres y dotaciones vacíos, pero conserva reaperturas,
+ * es el patrón del bug que borraba el historial al revertir una semana.
+ */
+export function isDestructivePettyCashMetaWrite(
+  previous: PettyCashWeekMetaPayload,
+  next: PettyCashWeekMetaPayload
+): boolean {
+  const hadHistory =
+    previous.weekClosures.length > 0 || previous.fundDeliveries.length > 0;
+  const wipedHistory =
+    next.weekClosures.length === 0 && next.fundDeliveries.length === 0;
+  return hadHistory && wipedHistory && (next.weekReopens?.length ?? 0) > 0;
+}
+
+/** Si settings perdió el meta operativo, reponerlo desde la copia viva. */
+export function settingsWithLivePettyCashMeta(
+  settings: SystemSettings,
+  liveMeta: PettyCashWeekMetaPayload
+): SystemSettings {
+  const current = extractPettyCashMeta(settings.pettyCash);
+  const currentHasHistory =
+    current.weekClosures.length > 0 || current.fundDeliveries.length > 0;
+  const liveHasHistory =
+    liveMeta.weekClosures.length > 0 || liveMeta.fundDeliveries.length > 0;
+  if (!currentHasHistory && liveHasHistory) {
+    return mergePettyCashMetaIntoSettings(settings, {
+      ...liveMeta,
+      weekReopens:
+        (current.weekReopens?.length ?? 0) > 0
+          ? current.weekReopens
+          : liveMeta.weekReopens,
+    });
+  }
+  return settings;
+}
+
 /** Aplica tombstones de reapertura sobre un payload KV de `data:pettyCashMeta`. */
 export function applyPettyCashMetaReopenTombstones(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;

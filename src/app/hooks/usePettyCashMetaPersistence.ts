@@ -13,6 +13,7 @@ import {
 } from '../utils/kvDomainPersistence';
 import {
   extractPettyCashMeta,
+  isDestructivePettyCashMetaWrite,
   isPettyCashMetaEmpty,
   mergePettyCashMetaIntoSettings,
   normalizePettyCashMeta,
@@ -61,6 +62,10 @@ export function usePettyCashMetaPersistence(options: UsePettyCashMetaPersistence
   useEffect(() => {
     if (!isDataLoaded || !systemSettingsHydratedRef.current) return;
     const meta = extractPettyCashMeta(systemSettings.pettyCash);
+    if (isDestructivePettyCashMetaWrite(pettyCashMetaLatestRef.current, meta)) {
+      console.warn('[pettyCashMeta] se omitió un guardado que vaciaba cierres y dotaciones');
+      return;
+    }
     pettyCashMetaLatestRef.current = meta;
     void autosaveKvDomain({
       kvKey: PETTY_CASH_META_KV_KEY,
@@ -106,6 +111,12 @@ export function usePettyCashMetaPersistence(options: UsePettyCashMetaPersistence
       if (!isDataLoaded || !systemSettingsHydratedRef.current) {
         toast.error(
           'Los datos siguen cargando desde la nube. Espera unos segundos y vuelve a intentar.'
+        );
+        return false;
+      }
+      if (isDestructivePettyCashMetaWrite(pettyCashMetaLatestRef.current, meta)) {
+        toast.error(
+          'No se guardó la reapertura porque el historial de cierres no estaba cargado. Recarga e inténtalo de nuevo.'
         );
         return false;
       }

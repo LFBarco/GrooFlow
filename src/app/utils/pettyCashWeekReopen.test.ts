@@ -158,4 +158,31 @@ describe('pettyCashWeekReopen', () => {
     expect(reclosed.weekClosures.some((c) => c.id === 'c2-again')).toBe(true);
     expect(reclosed.weekReopens).toHaveLength(0);
   });
+
+  it('un cierre inferido no revive una semana reabierta aunque su fecha sea posterior', () => {
+    const out = applyPettyCashWeekReopenTombstones(
+      [
+        {
+          id: 'recon-cl-cust-1-2026-W11',
+          custodianId: CUST,
+          weekNumber: '2026-W11',
+          closedAt: '2026-03-20T10:00:00.000Z',
+          openingFund: 1200,
+          expensesTotal: 50,
+          closingBalance: 1150,
+          carriedForward: 1150,
+        },
+      ],
+      [
+        {
+          id: 'reopen-cust-1-2026-W11',
+          custodianId: CUST,
+          weekNumber: '2026-W11',
+          reopenedAt: '2026-03-18T10:00:00.000Z',
+        },
+      ]
+    );
+    expect(out.weekClosures).toHaveLength(0);
+    expect(out.weekReopens).toHaveLength(1);
+  });
 });

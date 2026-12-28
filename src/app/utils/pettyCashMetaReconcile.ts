@@ -434,11 +434,13 @@ export function reconcilePettyCashMeta(input: ReconcilePettyCashMetaInput): Pett
     input.globalFundLimit
   );
 
+  const afterInference = applyPettyCashWeekReopenTombstones(weekClosures, weekReopens);
+
   return {
-    weekClosures,
+    weekClosures: afterInference.weekClosures,
     weekPreClosures: [...(input.meta.weekPreClosures ?? [])],
     fundDeliveries,
-    weekReopens,
+    weekReopens: afterInference.weekReopens,
     weekKeyScheme: input.meta.weekKeyScheme,
   };
 }

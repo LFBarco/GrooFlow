@@ -162,6 +162,9 @@ function reopenWinsOverClosure(
   reopen: PettyCashWeekReopen,
   closure: PettyCashWeekClosure
 ): boolean {
+  // Un cierre inferido no puede ganar a una reapertura explícita, aunque
+  // la reconciliación le ponga una fecha posterior.
+  if (String(closure.id || '').startsWith('recon-cl-')) return true;
   const reopenTs = Date.parse(reopen.reopenedAt);
   const closeTs = Date.parse(closure.closedAt);
   if (Number.isNaN(reopenTs)) return true;

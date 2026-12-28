@@ -94,6 +94,8 @@ export function useSystemSettingsPersistence(
       lastSaveErrorAtRef,
       errorMessage: 'No se pudo guardar la configuración del sistema en la nube.',
       sync: cloudSync,
+      // El payload va sin cierres/dotaciones. latestRef debe conservar el meta vivo.
+      enqueueOptions: { updateLatestRef: false },
     }).then((ok) => {
       if (ok) {
         void backupAppKvAfterKvSave(
@@ -206,6 +208,7 @@ export function useSystemSettingsPersistence(
         errorMessage: 'No se pudo guardar la configuración del sistema en la nube.',
         successMessage,
         sync: cloudSync,
+        enqueueOptions: { updateLatestRef: false },
       }).then((ok) => {
         if (ok) {
           cooldownUntilRef.current = Date.now() + PRODUCTION_REMOTE_COOLDOWN_MS;
