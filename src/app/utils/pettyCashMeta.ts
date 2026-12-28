@@ -3,36 +3,67 @@ import type {
   PettyCashSettings,
   PettyCashWeekClosure,
   PettyCashWeekPreClosure,
+  PettyCashWeekReopen,
   SystemSettings,
 } from '../types';
 import { mergePettyCashMetaPayloads } from './pettyCashMetaReconcile';
+import { applyPettyCashWeekReopenTombstones } from './pettyCashWeekReopen';
+import {
+  isPettyCashWeekKeySchemeIso,
+  PETTY_CASH_WEEK_KEY_SCHEME,
+  type PettyCashWeekKeyScheme,
+} from './pettyCashWeekKey';
 
 /** Metadatos operativos de caja chica (no incluye límites ni plantillas de impresión). */
 export type PettyCashWeekMetaPayload = {
   weekClosures: PettyCashWeekClosure[];
   weekPreClosures: PettyCashWeekPreClosure[];
   fundDeliveries: PettyCashFundDelivery[];
+  weekReopens?: PettyCashWeekReopen[];
+  weekKeyScheme?: PettyCashWeekKeyScheme;
 };
 
 export const PETTY_CASH_META_KV_KEY = 'data:pettyCashMeta' as const;
 
-const EMPTY_META: PettyCashWeekMetaPayload = {
+export const EMPTY_PETTY_CASH_META: PettyCashWeekMetaPayload = {
   weekClosures: [],
   weekPreClosures: [],
   fundDeliveries: [],
+  weekReopens: [],
 };
 
 function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
-export function normalizePettyCashMeta(raw: unknown): PettyCashWeekMetaPayload {
-  if (!raw || typeof raw !== 'object') return { ...EMPTY_META };
-  const o = raw as Record<string, unknown>;
+function readWeekKeyScheme(raw: unknown): PettyCashWeekKeyScheme | undefined {
+  return isPettyCashWeekKeySchemeIso(typeof raw === 'string' ? raw : undefined)
+    ? PETTY_CASH_WEEK_KEY_SCHEME
+    : undefined;
+}
+
+export function emptyPettyCashMeta(): PettyCashWeekMetaPayload {
   return {
-    weekClosures: asArray(o.weekClosures),
+    weekClosures: [],
+    weekPreClosures: [],
+    fundDeliveries: [],
+    weekReopens: [],
+  };
+}
+
+export function normalizePettyCashMeta(raw: unknown): PettyCashWeekMetaPayload {
+  if (!raw || typeof raw !== 'object') return emptyPettyCashMeta();
+  const o = raw as Record<string, unknown>;
+  const applied = applyPettyCashWeekReopenTombstones(
+    asArray(o.weekClosures),
+    asArray(o.weekReopens)
+  );
+  return {
+    weekClosures: applied.weekClosures,
     weekPreClosures: asArray(o.weekPreClosures),
     fundDeliveries: asArray(o.fundDeliveries),
+    weekReopens: applied.weekReopens,
+    weekKeyScheme: readWeekKeyScheme(o.weekKeyScheme),
   };
 }
 
@@ -43,6 +74,8 @@ export function extractPettyCashMeta(
     weekClosures: pettyCash?.weekClosures ?? [],
     weekPreClosures: pettyCash?.weekPreClosures ?? [],
     fundDeliveries: pettyCash?.fundDeliveries ?? [],
+    weekReopens: pettyCash?.weekReopens ?? [],
+    weekKeyScheme: readWeekKeyScheme(pettyCash?.weekKeyScheme),
   };
 }
 
@@ -50,7 +83,8 @@ export function isPettyCashMetaEmpty(meta: PettyCashWeekMetaPayload): boolean {
   return (
     meta.weekClosures.length === 0 &&
     meta.weekPreClosures.length === 0 &&
-    meta.fundDeliveries.length === 0
+    meta.fundDeliveries.length === 0 &&
+    (meta.weekReopens?.length ?? 0) === 0
   );
 }
 
@@ -60,10 +94,10 @@ export function resolvePettyCashMeta(
   legacyFromSettings: PettyCashWeekMetaPayload
 ): PettyCashWeekMetaPayload {
   if (isPettyCashMetaEmpty(remoteMeta) && isPettyCashMetaEmpty(legacyFromSettings)) {
-    return { ...EMPTY_META };
+    return emptyPettyCashMeta();
   }
-  if (isPettyCashMetaEmpty(remoteMeta)) return legacyFromSettings;
-  if (isPettyCashMetaEmpty(legacyFromSettings)) return remoteMeta;
+  if (isPettyCashMetaEmpty(remoteMeta)) return normalizePettyCashMeta(legacyFromSettings);
+  if (isPettyCashMetaEmpty(legacyFromSettings)) return normalizePettyCashMeta(remoteMeta);
   return mergePettyCashMetaPayloads(legacyFromSettings, remoteMeta);
 }
 
@@ -71,13 +105,16 @@ export function mergePettyCashMetaIntoSettings(
   settings: SystemSettings,
   meta: PettyCashWeekMetaPayload
 ): SystemSettings {
+  const normalized = normalizePettyCashMeta(meta);
   return {
     ...settings,
     pettyCash: {
       ...settings.pettyCash,
-      weekClosures: meta.weekClosures,
-      weekPreClosures: meta.weekPreClosures,
-      fundDeliveries: meta.fundDeliveries,
+      weekClosures: normalized.weekClosures,
+      weekPreClosures: normalized.weekPreClosures,
+      fundDeliveries: normalized.fundDeliveries,
+      weekReopens: normalized.weekReopens,
+      weekKeyScheme: normalized.weekKeyScheme,
     },
   };
 }
@@ -86,7 +123,14 @@ export function mergePettyCashMetaIntoSettings(
 export function stripPettyCashMetaForSystemKv(settings: SystemSettings): SystemSettings {
   const pc = settings.pettyCash;
   if (!pc) return settings;
-  const { weekClosures: _wc, weekPreClosures: _wp, fundDeliveries: _fd, ...rest } = pc;
+  const {
+    weekClosures: _wc,
+    weekPreClosures: _wp,
+    fundDeliveries: _fd,
+    weekReopens: _wr,
+    weekKeyScheme: _ws,
+    ...rest
+  } = pc;
   return {
     ...settings,
     pettyCash: {
@@ -94,6 +138,23 @@ export function stripPettyCashMetaForSystemKv(settings: SystemSettings): SystemS
       weekClosures: [],
       weekPreClosures: [],
       fundDeliveries: [],
+      weekReopens: [],
     },
+  };
+}
+
+/** Aplica tombstones de reapertura sobre un payload KV de `data:pettyCashMeta`. */
+export function applyPettyCashMetaReopenTombstones(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const o = raw as Record<string, unknown>;
+  const normalized = normalizePettyCashMeta(o);
+  const applied = applyPettyCashWeekReopenTombstones(
+    normalized.weekClosures,
+    normalized.weekReopens
+  );
+  return {
+    ...o,
+    weekClosures: applied.weekClosures,
+    weekReopens: applied.weekReopens,
   };
 }

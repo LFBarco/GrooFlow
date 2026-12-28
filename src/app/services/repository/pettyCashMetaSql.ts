@@ -1,6 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
-import { normalizePettyCashMeta, type PettyCashWeekMetaPayload } from '../../utils/pettyCashMeta';
+import {
+  isPettyCashMetaEmpty,
+  normalizePettyCashMeta,
+  type PettyCashWeekMetaPayload,
+} from '../../utils/pettyCashMeta';
 import type { SqlLoadResult, SqlSaveResult } from './sqlDomainUtils';
 
 const GLOBAL_ROW_ID = 'global';
@@ -30,7 +34,7 @@ export async function loadPettyCashMetaFromSql(
   return {
     ok: true,
     data: meta,
-    empty: meta.weekClosures.length === 0 && meta.fundDeliveries.length === 0,
+    empty: isPettyCashMetaEmpty(meta),
   };
 }
 

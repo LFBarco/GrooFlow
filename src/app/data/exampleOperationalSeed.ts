@@ -47,6 +47,7 @@ export type ExampleOperationalPayload = {
     weekClosures: unknown[];
     weekPreClosures: unknown[];
     fundDeliveries: unknown[];
+    weekReopens?: unknown[];
   };
   feeReceipts: FeeReceiptExample[];
   chartOfAccounts: ChartOfAccountEntry[];
@@ -607,7 +608,7 @@ export function buildExampleOperationalPayload(sedeNames: string[] = ['Benavides
     products,
     requests,
     pettyCash: buildPettyCash(),
-    pettyCashMeta: { weekClosures: [], weekPreClosures: [], fundDeliveries: [] },
+    pettyCashMeta: { weekClosures: [], weekPreClosures: [], fundDeliveries: [], weekReopens: [] },
     feeReceipts: buildFeeReceipts(),
     chartOfAccounts: buildChartOfAccounts(),
     treasuryInvoices: treasury.invoices,

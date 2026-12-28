@@ -11,7 +11,7 @@ import {
   savePurchaseRequestsToSql,
 } from '../services/repository/businessDomainsSql';
 import { savePettyCashMetaToSql } from '../services/repository/pettyCashMetaSql';
-import { PETTY_CASH_META_KV_KEY } from './pettyCashMeta';
+import { emptyPettyCashMeta, PETTY_CASH_META_KV_KEY } from './pettyCashMeta';
 import { isFleetSqlEnabled, saveFleetToSql } from '../services/repository/fleetSql';
 import { isInventorySqlEnabled, saveInventoryToSql } from '../services/repository/inventorySql';
 import { isProductionSqlEnabled } from '../services/repository/sqlDomainUtils';
@@ -36,7 +36,7 @@ export async function clearOperationalData(userId: string | null): Promise<Clear
     ['data:invoices', []],
     ['data:providers', []],
     ['data:pettyCash', []],
-    [PETTY_CASH_META_KV_KEY, { weekClosures: [], weekPreClosures: [], fundDeliveries: [] }],
+    [PETTY_CASH_META_KV_KEY, emptyPettyCashMeta()],
     ['data:requests', []],
     ['data:products', []],
     ['data:feeReceipts', []],
@@ -82,7 +82,7 @@ export async function clearOperationalData(userId: string | null): Promise<Clear
       run: () =>
         savePettyCashMetaToSql(
           client,
-          { weekClosures: [], weekPreClosures: [], fundDeliveries: [] },
+          emptyPettyCashMeta(),
           userId
         ),
     },

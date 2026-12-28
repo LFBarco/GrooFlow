@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import { getGrooflowApiBase, getGrooflowToken, setGrooflowToken } from './apiBase';
 import { clearSensitiveLocalData } from '../../utils/clearSensitiveLocalData';
+import { applyPettyCashMetaReopenTombstones } from '../../utils/pettyCashMeta';
 
 type AuthListener = (user: AuthUser | null) => void;
 
@@ -144,7 +145,7 @@ function mergeKvObjectListsOnConflict(
 const KNOWN_OBJECT_LIST_FIELDS: Record<string, readonly string[]> = {
   'data:inventory': ['equipment', 'maintenance', 'categoryConfig'],
   'data:fleet': ['vehicles', 'maintenance', 'fuelEntries', 'inspections', 'checklistSections'],
-  'data:pettyCashMeta': ['weekClosures', 'weekPreClosures', 'fundDeliveries'],
+  'data:pettyCashMeta': ['weekClosures', 'weekPreClosures', 'fundDeliveries', 'weekReopens'],
 };
 
 /**
@@ -197,6 +198,10 @@ function mergeKvObjectOnConflict(
     detectedListFields.length > 0
       ? mergeKvObjectListsOnConflict(remote, local, detectedListFields)
       : { ...remote, ...local };
+
+  if (key === 'data:pettyCashMeta') {
+    return applyPettyCashMetaReopenTombstones(base) as Record<string, unknown>;
+  }
 
   for (const k of allKeys) {
     if (detectedListFields.includes(k)) continue;

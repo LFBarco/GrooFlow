@@ -1,7 +1,11 @@
-import { endOfWeek, format, getWeek, setWeek, startOfWeek } from 'date-fns';
+import { endOfWeek, format, setWeek, setWeekYear, startOfWeek } from 'date-fns';
 import { es } from 'date-fns/locale';
 import type { PettyCashTransaction } from '../types';
-import { parsePettyCashWeekKey, weekKeyMatches } from './pettyCashWeekKey';
+import {
+  PETTY_CASH_WEEK_OPTS,
+  parsePettyCashWeekKey,
+  weekKeyMatches,
+} from './pettyCashWeekKey';
 
 /** Rango según fechas reales de movimientos de esa semana (más fiable que el calendario). */
 export function weekRangeFromTransactions(
@@ -32,13 +36,9 @@ export function weekRangeFromCalendarWeek(weekStr: string, referenceYear?: numbe
   const wn = parsed.week ?? parseInt(weekStr, 10);
   if (!Number.isFinite(wn)) return '';
   const year = parsed.year ?? referenceYear ?? new Date().getFullYear();
-  const opts = { weekStartsOn: 1 as const };
-  const midYear = new Date(year, 5, 15);
-  let d = setWeek(midYear, wn, opts);
-  if (getWeek(d, opts) !== wn) {
-    d = setWeek(new Date(year, 0, 7), wn, opts);
-  }
-  const start = startOfWeek(d, opts);
-  const end = endOfWeek(d, opts);
+  let d = setWeekYear(new Date(year, 0, 4), year, PETTY_CASH_WEEK_OPTS);
+  d = setWeek(d, wn, PETTY_CASH_WEEK_OPTS);
+  const start = startOfWeek(d, PETTY_CASH_WEEK_OPTS);
+  const end = endOfWeek(d, PETTY_CASH_WEEK_OPTS);
   return `${format(start, 'dd/MM/yyyy', { locale: es })} – ${format(end, 'dd/MM/yyyy', { locale: es })}`;
 }

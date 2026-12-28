@@ -1,6 +1,19 @@
 import { addWeeks, getWeek, getWeekYear, setWeek, setWeekYear, subWeeks } from 'date-fns';
 
-const WEEK_OPTS = { weekStartsOn: 1 as const };
+/**
+ * Semana ISO: lunes a domingo.
+ * La semana 1 es la que contiene el 4 de enero (primer jueves del año).
+ * Así 2027-W01 = 04/01/2027 – 10/01/2027.
+ */
+export const PETTY_CASH_WEEK_OPTS = {
+  weekStartsOn: 1 as const,
+  firstWeekContainsDate: 4 as const,
+};
+
+const LEGACY_LOCAL_WEEK_OPTS = { weekStartsOn: 1 as const };
+
+export const PETTY_CASH_WEEK_KEY_SCHEME = 'iso' as const;
+export type PettyCashWeekKeyScheme = typeof PETTY_CASH_WEEK_KEY_SCHEME;
 
 type ParsedWeekKey = {
   year: number | null;
@@ -15,9 +28,35 @@ function pad2(n: number): string {
 
 /** Formato canónico: YYYY-Www (ej. 2026-W01). */
 export function getPettyCashWeekKey(date: Date): string {
-  const year = getWeekYear(date, WEEK_OPTS);
-  const week = getWeek(date, WEEK_OPTS);
+  const year = getWeekYear(date, PETTY_CASH_WEEK_OPTS);
+  const week = getWeek(date, PETTY_CASH_WEEK_OPTS);
   return `${year}-W${pad2(week)}`;
+}
+
+function dateInLegacyLocalWeek(year: number, week: number): Date {
+  let d = setWeekYear(new Date(year, 0, 4), year, LEGACY_LOCAL_WEEK_OPTS);
+  d = setWeek(d, week, LEGACY_LOCAL_WEEK_OPTS);
+  return d;
+}
+
+/**
+ * Convierte una clave guardada con la numeración anterior
+ * (semana 1 = semana que contiene el 1 de enero) a semana ISO.
+ * Las claves `YYYY-Www` de 2026 no cambian; 2027-W01 pasa a 2026-W53.
+ */
+export function migrateLegacyLocalWeekKeyToIso(
+  raw: string | number | null | undefined
+): string {
+  const parsed = parsePettyCashWeekKey(raw);
+  if (parsed.week == null) return String(raw ?? '').trim();
+  if (parsed.year == null) return parsed.normalized;
+  return getPettyCashWeekKey(dateInLegacyLocalWeek(parsed.year, parsed.week));
+}
+
+export function isPettyCashWeekKeySchemeIso(
+  scheme: string | null | undefined
+): boolean {
+  return scheme === PETTY_CASH_WEEK_KEY_SCHEME;
 }
 
 export function parsePettyCashWeekKey(raw: string | number | null | undefined): ParsedWeekKey {
@@ -61,8 +100,8 @@ export function getPreviousWeekKey(key: string): string | null {
     const prev = parsed.week - 1;
     return prev >= 1 ? String(prev) : null;
   }
-  let d = setWeekYear(new Date(parsed.year, 0, 4), parsed.year, WEEK_OPTS);
-  d = setWeek(d, parsed.week, WEEK_OPTS);
+  let d = setWeekYear(new Date(parsed.year, 0, 4), parsed.year, PETTY_CASH_WEEK_OPTS);
+  d = setWeek(d, parsed.week, PETTY_CASH_WEEK_OPTS);
   return getPettyCashWeekKey(subWeeks(d, 1));
 }
 
@@ -73,8 +112,8 @@ export function getNextWeekKey(key: string): string | null {
     const next = parsed.week + 1;
     return next <= 53 ? String(next) : null;
   }
-  let d = setWeekYear(new Date(parsed.year, 0, 4), parsed.year, WEEK_OPTS);
-  d = setWeek(d, parsed.week, WEEK_OPTS);
+  let d = setWeekYear(new Date(parsed.year, 0, 4), parsed.year, PETTY_CASH_WEEK_OPTS);
+  d = setWeek(d, parsed.week, PETTY_CASH_WEEK_OPTS);
   return getPettyCashWeekKey(addWeeks(d, 1));
 }
 

@@ -91,6 +91,7 @@ import {
   mergePettyCashMetaIntoSettings,
   normalizePettyCashMeta,
   PETTY_CASH_META_KV_KEY,
+  isPettyCashMetaEmpty,
   resolvePettyCashMeta,
 } from '../utils/pettyCashMeta';
 import {
@@ -102,6 +103,11 @@ import {
   pettyCashMetaReconcileChanged,
   reconcilePettyCashMeta,
 } from '../utils/pettyCashMetaReconcile';
+import {
+  migratePettyCashMetaToIsoWeeks,
+  migratePettyCashTransactionsToIsoWeeks,
+  pettyCashWeekSchemeNeedsMigration,
+} from '../utils/pettyCashWeekSchemeMigrate';
 import {
   ASISTENCIA_SETTINGS_KV_KEY,
   asistenciaSettingsHasContent,
@@ -479,9 +485,8 @@ export function useAppDataHydration(deps: AppHydrationDeps): void {
             if (
               PRODUCTION_USE_SQL &&
               sessionUserId &&
-              !remoteMeta.weekClosures.length &&
-              !remoteMeta.fundDeliveries.length &&
-              (legacyMeta.weekClosures.length > 0 || legacyMeta.fundDeliveries.length > 0)
+              isPettyCashMetaEmpty(remoteMeta) &&
+              !isPettyCashMetaEmpty(legacyMeta)
             ) {
               void migratePettyCashMetaKvToSql(
                 sqlClient!,
@@ -1311,25 +1316,37 @@ export function useAppDataHydration(deps: AppHydrationDeps): void {
 
         if (
           deps.systemSettingsHydratedFromKvRef.current &&
-          deps.pettyCashHydratedFromKvRef.current &&
-          deps.pettyCashKvLatestRef.current.length > 0
+          deps.pettyCashHydratedFromKvRef.current
         ) {
-          const currentSettings = deps.systemSettingsKvLatestRef.current;
-          const currentMeta = deps.pettyCashMetaKvLatestRef.current;
-          const reconciled = reconcilePettyCashMeta({
-            meta: currentMeta,
-            transactions: deps.pettyCashKvLatestRef.current,
-            users: nextUsers,
-            globalFundLimit: currentSettings.pettyCash?.totalFundLimit ?? 1000,
-          });
-          if (pettyCashMetaReconcileChanged(currentMeta, reconciled)) {
-            const mergedAfterReconcile = mergePettyCashMetaIntoSettings(
-              currentSettings,
-              reconciled
-            );
-            deps.pettyCashMetaKvLatestRef.current = reconciled;
-            deps.systemSettingsKvLatestRef.current = mergedAfterReconcile;
-            deps.setSystemSettings(mergedAfterReconcile);
+          let currentSettings = deps.systemSettingsKvLatestRef.current;
+          let currentMeta = deps.pettyCashMetaKvLatestRef.current;
+          let currentTx = deps.pettyCashKvLatestRef.current;
+          if (pettyCashWeekSchemeNeedsMigration(currentMeta)) {
+            currentTx = migratePettyCashTransactionsToIsoWeeks(currentTx);
+            currentMeta = migratePettyCashMetaToIsoWeeks(currentMeta);
+            deps.pettyCashKvLatestRef.current = currentTx;
+            deps.setPettyCashTransactions(currentTx);
+            currentSettings = mergePettyCashMetaIntoSettings(currentSettings, currentMeta);
+            deps.pettyCashMetaKvLatestRef.current = currentMeta;
+            deps.systemSettingsKvLatestRef.current = currentSettings;
+            deps.setSystemSettings(currentSettings);
+          }
+          if (currentTx.length > 0) {
+            const reconciled = reconcilePettyCashMeta({
+              meta: currentMeta,
+              transactions: currentTx,
+              users: nextUsers,
+              globalFundLimit: currentSettings.pettyCash?.totalFundLimit ?? 1000,
+            });
+            if (pettyCashMetaReconcileChanged(currentMeta, reconciled)) {
+              const mergedAfterReconcile = mergePettyCashMetaIntoSettings(
+                currentSettings,
+                reconciled
+              );
+              deps.pettyCashMetaKvLatestRef.current = reconciled;
+              deps.systemSettingsKvLatestRef.current = mergedAfterReconcile;
+              deps.setSystemSettings(mergedAfterReconcile);
+            }
           }
         }
 

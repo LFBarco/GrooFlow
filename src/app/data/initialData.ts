@@ -251,6 +251,7 @@ export const initialSystemSettings: SystemSettings = {
     renditionPrint: { ...defaultPettyCashRenditionPrint },
     weekClosures: [],
     weekPreClosures: [],
+    weekReopens: [],
     fundDeliveries: [],
     printCounters: { ...defaultPettyCashPrintCounters },
   },
@@ -381,6 +382,10 @@ export function mergeSystemSettings(
       weekPreClosures: Array.isArray(pc?.weekPreClosures)
         ? pc.weekPreClosures
         : (base.pettyCash.weekPreClosures ?? []),
+      weekReopens: Array.isArray(pc?.weekReopens)
+        ? pc.weekReopens
+        : (base.pettyCash.weekReopens ?? []),
+      weekKeyScheme: pc?.weekKeyScheme === 'iso' ? 'iso' : previous?.pettyCash?.weekKeyScheme,
       fundDeliveries: Array.isArray(pc?.fundDeliveries)
         ? pc.fundDeliveries
         : (base.pettyCash.fundDeliveries ?? []),

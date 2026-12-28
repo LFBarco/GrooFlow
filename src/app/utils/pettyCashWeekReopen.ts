@@ -1,7 +1,30 @@
-import type { PettyCashFundDelivery, PettyCashWeekClosure, User } from '../types';
+import type {
+  PettyCashFundDelivery,
+  PettyCashWeekClosure,
+  PettyCashWeekReopen,
+  User,
+} from '../types';
 import { getSuperAdminEmails } from '../config/superAdmins';
-import { comparePettyCashWeekKeys, getNextWeekKey, weekKeyMatches } from './pettyCashWeekKey';
+import {
+  comparePettyCashWeekKeys,
+  getNextWeekKey,
+  parsePettyCashWeekKey,
+  weekKeyMatches,
+} from './pettyCashWeekKey';
 import { findFundDeliveryForWeek } from './pettyCashWeekOpening';
+
+export function pettyCashWeekMetaIdentity(
+  custodianId: string,
+  weekNumber: string | number
+): string {
+  const p = parsePettyCashWeekKey(weekNumber);
+  return `${custodianId}|${p.normalized}|${p.week ?? ''}`;
+}
+
+export function pettyCashWeekReopenId(custodianId: string, weekNumber: string): string {
+  const p = parsePettyCashWeekKey(weekNumber);
+  return `reopen-${custodianId}-${p.normalized || weekNumber}`;
+}
 
 /** Administrador de sistema (admin / super_admin / correo privilegiado). */
 export function canReopenPettyCashWeekClosure(user: User | null | undefined): boolean {
@@ -105,4 +128,89 @@ export function removePettyCashWeekClosure(
   return (closures ?? []).filter(
     (c) => !(c.custodianId === custodianId && weekKeyMatches(c.weekNumber, weekKey))
   );
+}
+
+export function isPettyCashWeekReopened(
+  reopens: PettyCashWeekReopen[] | undefined,
+  custodianId: string,
+  weekKey: string
+): boolean {
+  return (reopens ?? []).some(
+    (r) => r.custodianId === custodianId && weekKeyMatches(r.weekNumber, weekKey)
+  );
+}
+
+export function recordPettyCashWeekReopen(
+  reopens: PettyCashWeekReopen[] | undefined,
+  record: PettyCashWeekReopen
+): PettyCashWeekReopen[] {
+  const without = clearPettyCashWeekReopen(reopens, record.custodianId, record.weekNumber);
+  return [...without, record];
+}
+
+export function clearPettyCashWeekReopen(
+  reopens: PettyCashWeekReopen[] | undefined,
+  custodianId: string,
+  weekKey: string
+): PettyCashWeekReopen[] {
+  return (reopens ?? []).filter(
+    (r) => !(r.custodianId === custodianId && weekKeyMatches(r.weekNumber, weekKey))
+  );
+}
+
+function reopenWinsOverClosure(
+  reopen: PettyCashWeekReopen,
+  closure: PettyCashWeekClosure
+): boolean {
+  const reopenTs = Date.parse(reopen.reopenedAt);
+  const closeTs = Date.parse(closure.closedAt);
+  if (Number.isNaN(reopenTs)) return true;
+  if (Number.isNaN(closeTs)) return true;
+  return reopenTs >= closeTs;
+}
+
+/** Une reaperturas conservando la más reciente por responsable/semana. */
+export function mergePettyCashWeekReopens(
+  a: PettyCashWeekReopen[] | undefined,
+  b: PettyCashWeekReopen[] | undefined
+): PettyCashWeekReopen[] {
+  const map = new Map<string, PettyCashWeekReopen>();
+  for (const r of [...(a ?? []), ...(b ?? [])]) {
+    if (!r?.custodianId || r.weekNumber == null) continue;
+    const key = pettyCashWeekMetaIdentity(r.custodianId, r.weekNumber);
+    const prev = map.get(key);
+    if (!prev || String(r.reopenedAt) >= String(prev.reopenedAt)) {
+      map.set(key, r);
+    }
+  }
+  return [...map.values()];
+}
+
+/**
+ * Quita cierres cubiertos por una reapertura posterior y descarta reaperturas
+ * superadas por un cierre más reciente.
+ */
+export function applyPettyCashWeekReopenTombstones(
+  closures: PettyCashWeekClosure[],
+  reopens: PettyCashWeekReopen[] | undefined
+): { weekClosures: PettyCashWeekClosure[]; weekReopens: PettyCashWeekReopen[] } {
+  const reopenByWeek = new Map<string, PettyCashWeekReopen>();
+  for (const r of mergePettyCashWeekReopens(reopens, [])) {
+    reopenByWeek.set(pettyCashWeekMetaIdentity(r.custodianId, r.weekNumber), r);
+  }
+
+  const weekClosures = closures.filter((c) => {
+    const reopen = reopenByWeek.get(pettyCashWeekMetaIdentity(c.custodianId, c.weekNumber));
+    if (!reopen) return true;
+    return !reopenWinsOverClosure(reopen, c);
+  });
+
+  const survivingClosureWeeks = new Set(
+    weekClosures.map((c) => pettyCashWeekMetaIdentity(c.custodianId, c.weekNumber))
+  );
+  const weekReopens = [...reopenByWeek.values()].filter((r) => {
+    return !survivingClosureWeeks.has(pettyCashWeekMetaIdentity(r.custodianId, r.weekNumber));
+  });
+
+  return { weekClosures, weekReopens };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PettyCashFundDelivery, PettyCashWeekClosure, User } from '../types';
 import {
+  applyPettyCashWeekReopenTombstones,
   canReopenPettyCashWeekClosure,
   evaluatePettyCashWeekReopen,
   listLaterWeekClosures,
@@ -117,5 +118,44 @@ describe('pettyCashWeekReopen', () => {
     const next = removePettyCashWeekClosure(closures, CUST, '2026-W11');
     expect(next).toHaveLength(1);
     expect(next[0].weekNumber).toBe('2026-W10');
+  });
+
+  it('la reapertura anula un cierre anterior y cede si hay un cierre posterior', () => {
+    const reopened = applyPettyCashWeekReopenTombstones(closures, [
+      {
+        id: 'reopen-cust-1-2026-W11',
+        custodianId: CUST,
+        weekNumber: '2026-W11',
+        reopenedAt: '2026-03-18T10:00:00.000Z',
+      },
+    ]);
+    expect(reopened.weekClosures.map((c) => c.weekNumber)).toEqual(['2026-W10']);
+    expect(reopened.weekReopens).toHaveLength(1);
+
+    const reclosed = applyPettyCashWeekReopenTombstones(
+      [
+        ...closures,
+        {
+          id: 'c2-again',
+          custodianId: CUST,
+          weekNumber: '2026-W11',
+          closedAt: '2026-03-19T10:00:00.000Z',
+          openingFund: 1200,
+          expensesTotal: 50,
+          closingBalance: 1150,
+          carriedForward: 1150,
+        },
+      ],
+      [
+        {
+          id: 'reopen-cust-1-2026-W11',
+          custodianId: CUST,
+          weekNumber: '2026-W11',
+          reopenedAt: '2026-03-18T10:00:00.000Z',
+        },
+      ]
+    );
+    expect(reclosed.weekClosures.some((c) => c.id === 'c2-again')).toBe(true);
+    expect(reclosed.weekReopens).toHaveLength(0);
   });
 });

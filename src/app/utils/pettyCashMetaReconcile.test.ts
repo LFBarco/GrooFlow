@@ -190,6 +190,86 @@ describe('pettyCashMetaReconcile', () => {
     expect(merged.weekClosures[0]?.id).toBe('c-sql');
   });
 
+  it('no vuelve a inferir un cierre si la semana fue reabierta', () => {
+    const w02Activity: PettyCashTransaction = {
+      id: 'w02-e1',
+      date: new Date('2026-01-12'),
+      description: 'Gasto semana 2',
+      amount: 20,
+      type: 'expense',
+      category: 'Suministros',
+      requester: 'Iris',
+      custodianId: IRIS_ID,
+      status: 'approved',
+      weekNumber: '2026-W02',
+    };
+    const transactions = [fundDeliveryTx(), expenseTx('e1', 100), w02Activity];
+    const withoutReopen = reconcilePettyCashMeta({
+      meta: { weekClosures: [], weekPreClosures: [], fundDeliveries: [] },
+      transactions,
+      users: [irisUser],
+      globalFundLimit: 1000,
+    });
+    expect(isWeekClosed(IRIS_ID, '2026-W01', withoutReopen.weekClosures)).toBe(true);
+
+    const out = reconcilePettyCashMeta({
+      meta: {
+        weekClosures: [],
+        weekPreClosures: [],
+        fundDeliveries: [],
+        weekReopens: [
+          {
+            id: 'reopen-iris-quintero-2026-W01',
+            custodianId: IRIS_ID,
+            weekNumber: '2026-W01',
+            reopenedAt: '2026-01-13T12:00:00.000Z',
+            reason: 'Corregir un gasto mal cargado',
+          },
+        ],
+      },
+      transactions,
+      users: [irisUser],
+      globalFundLimit: 1000,
+    });
+    expect(isWeekClosed(IRIS_ID, '2026-W01', out.weekClosures)).toBe(false);
+    expect(out.weekReopens).toHaveLength(1);
+  });
+
+  it('el merge respeta la reapertura y no restaura el cierre remoto', () => {
+    const remote = {
+      weekClosures: [
+        {
+          id: 'c-remote',
+          custodianId: IRIS_ID,
+          weekNumber: '2026-W01',
+          closedAt: '2026-01-10T10:00:00.000Z',
+          openingFund: 800,
+          expensesTotal: 100,
+          closingBalance: 700,
+          carriedForward: 700,
+        },
+      ],
+      weekPreClosures: [],
+      fundDeliveries: [],
+    };
+    const local = {
+      weekClosures: [],
+      weekPreClosures: [],
+      fundDeliveries: [],
+      weekReopens: [
+        {
+          id: 'reopen-iris-quintero-2026-W01',
+          custodianId: IRIS_ID,
+          weekNumber: '2026-W01',
+          reopenedAt: '2026-01-13T12:00:00.000Z',
+        },
+      ],
+    };
+    const merged = mergePettyCashMetaPayloads(local, remote);
+    expect(merged.weekClosures).toHaveLength(0);
+    expect(merged.weekReopens).toHaveLength(1);
+  });
+
   it('no duplica dotación si ya existe en meta', () => {
     const existing = {
       id: 'd-real',

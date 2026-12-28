@@ -322,6 +322,7 @@ import {
   isPettyCashMetaEmpty,
   resolvePettyCashMeta,
   stripPettyCashMetaForSystemKv,
+  emptyPettyCashMeta,
 } from "./utils/pettyCashMeta";
 import {
   mergePettyCashPrintCountersMax,
@@ -331,7 +332,10 @@ import {
 } from "./utils/pettyCashPrintCounters";
 import { reconcilePettyCashMeta } from "./utils/pettyCashMetaReconcile";
 import {
+  clearPettyCashWeekReopen,
   evaluatePettyCashWeekReopen,
+  pettyCashWeekReopenId,
+  recordPettyCashWeekReopen,
   removePettyCashWeekClosure,
 } from "./utils/pettyCashWeekReopen";
 import {
@@ -988,9 +992,10 @@ export default function App() {
     lastSaveErrorAtRef,
   });
 
-  usePettyCashMetaPersistence({
+  const { persistPettyCashMetaNow } = usePettyCashMetaPersistence({
     isDataLoaded,
     systemSettingsHydratedRef: systemSettingsHydratedFromKvRef,
+    skipHydrateRef: skipSystemSettingsHydrateRef,
     systemSettings,
     pettyCashMetaLatestRef: pettyCashMetaKvLatestRef,
     pettyCashMetaChainRef: pettyCashMetaKvChainRef,
@@ -2850,7 +2855,7 @@ export default function App() {
 
       const emptyFleet = normalizeFleetDataset({});
       const emptyInventory = normalizeInventoryDataset({});
-      const emptyPettyMeta = { weekClosures: [], weekPreClosures: [], fundDeliveries: [] };
+      const emptyPettyMeta = emptyPettyCashMeta();
 
       transactionsKvLatestRef.current = [];
       invoicesKvLatestRef.current = [];
@@ -3296,19 +3301,25 @@ export default function App() {
 
   const handleClosePettyCashWeek = useCallback(
     (closure: PettyCashWeekClosure) => {
-      setSystemSettings((prev) => {
-        const next: SystemSettings = {
-          ...prev,
-          pettyCash: {
-            ...initialSystemSettings.pettyCash,
-            ...prev.pettyCash,
-            weekClosures: [...(prev.pettyCash?.weekClosures ?? []), closure],
-          },
-        };
-        return next;
-      });
+      const prev = systemSettingsKvLatestRef.current;
+      const next: SystemSettings = {
+        ...prev,
+        pettyCash: {
+          ...initialSystemSettings.pettyCash,
+          ...prev.pettyCash,
+          weekClosures: [...(prev.pettyCash?.weekClosures ?? []), closure],
+          weekReopens: clearPettyCashWeekReopen(
+            prev.pettyCash?.weekReopens,
+            closure.custodianId,
+            String(closure.weekNumber)
+          ),
+        },
+      };
+      systemSettingsKvLatestRef.current = next;
+      setSystemSettings(next);
+      void persistPettyCashMetaNow(extractPettyCashMeta(next.pettyCash));
     },
-    [isDataLoaded]
+    [persistPettyCashMetaNow]
   );
 
   const handleReopenPettyCashWeek = useCallback(
@@ -3336,48 +3347,69 @@ export default function App() {
           c.custodianId === payload.custodianId &&
           weekKeyMatches(c.weekNumber, payload.weekNumber)
       );
-      setSystemSettings((prev) => {
-        const next: SystemSettings = {
-          ...prev,
-          pettyCash: {
-            ...initialSystemSettings.pettyCash,
-            ...prev.pettyCash,
-            weekClosures: removePettyCashWeekClosure(
-              prev.pettyCash?.weekClosures,
-              payload.custodianId,
-              payload.weekNumber
-            ),
-          },
-        };
-        return next;
-      });
-      void writeAuditLogLazy(
-        'petty_cash_week_reopen',
-        {
-          custodianId: payload.custodianId,
-          weekNumber: payload.weekNumber,
-          reason,
-          previousClosure: removed
-            ? {
-                id: removed.id,
-                closedAt: removed.closedAt,
-                openingFund: removed.openingFund,
-                expensesTotal: removed.expensesTotal,
-                closingBalance: removed.closingBalance,
-                carriedForward: removed.carriedForward,
-              }
-            : null,
-          actorRole: currentUser.role,
-          actorName: currentUser.name,
+      const prev = systemSettingsKvLatestRef.current;
+      const next: SystemSettings = {
+        ...prev,
+        pettyCash: {
+          ...initialSystemSettings.pettyCash,
+          ...prev.pettyCash,
+          weekClosures: removePettyCashWeekClosure(
+            prev.pettyCash?.weekClosures,
+            payload.custodianId,
+            payload.weekNumber
+          ),
+          weekReopens: recordPettyCashWeekReopen(prev.pettyCash?.weekReopens, {
+            id: pettyCashWeekReopenId(payload.custodianId, payload.weekNumber),
+            custodianId: payload.custodianId,
+            weekNumber: payload.weekNumber,
+            reopenedAt: new Date().toISOString(),
+            reopenedByUserId: currentUser.id,
+            reopenedByName: currentUser.name,
+            reason,
+            previousClosureId: removed?.id,
+          }),
         },
-        payload.custodianId
-      );
-      toast.success(`Cierre de la semana ${payload.weekNumber} revertido`, {
-        description:
-          'El responsable ya puede corregir movimientos y cerrar la semana nuevamente.',
+      };
+      systemSettingsKvLatestRef.current = next;
+      setSystemSettings(next);
+      void persistPettyCashMetaNow(extractPettyCashMeta(next.pettyCash)).then((ok) => {
+        if (!ok) {
+          toast.error('No se pudo guardar la reapertura. Intente de nuevo antes de actualizar.');
+          return;
+        }
+        void writeAuditLogLazy(
+          'petty_cash_week_reopen',
+          {
+            custodianId: payload.custodianId,
+            weekNumber: payload.weekNumber,
+            reason,
+            previousClosure: removed
+              ? {
+                  id: removed.id,
+                  closedAt: removed.closedAt,
+                  openingFund: removed.openingFund,
+                  expensesTotal: removed.expensesTotal,
+                  closingBalance: removed.closingBalance,
+                  carriedForward: removed.carriedForward,
+                }
+              : null,
+            actorRole: currentUser.role,
+            actorName: currentUser.name,
+          },
+          payload.custodianId
+        );
+        toast.success(`Cierre de la semana ${payload.weekNumber} revertido`, {
+          description:
+            'El responsable ya puede corregir movimientos y cerrar la semana nuevamente.',
+        });
       });
     },
-    [systemSettings.pettyCash?.weekClosures, systemSettings.pettyCash?.fundDeliveries, currentUser]
+    [
+      systemSettings.pettyCash?.weekClosures,
+      systemSettings.pettyCash?.fundDeliveries,
+      currentUser,
+      persistPettyCashMetaNow,
+    ]
   );
 
   const handleConfirmPettyCashFundDelivery = useCallback(
@@ -3486,6 +3518,9 @@ export default function App() {
           ),
           fundDeliveries: (systemSettings.pettyCash?.fundDeliveries ?? []).filter(
             (d) => d.custodianId !== custodianId
+          ),
+          weekReopens: (systemSettings.pettyCash?.weekReopens ?? []).filter(
+            (r) => r.custodianId !== custodianId
           ),
         },
       });

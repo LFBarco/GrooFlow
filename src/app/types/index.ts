@@ -332,7 +332,7 @@ export interface PettyCashTransaction {
     custodianId?: string; // Usuario responsable del fondo (Caja Chica)
     receiptNumber?: string;
     status: 'pending_audit' | 'approved' | 'rejected' | 'voided';
-    /** Semana de operación. Formato nuevo: `YYYY-Www` (ej. `2026-W01`); legado: `1..53`. */
+    /** Semana de operación ISO. Formato: `YYYY-Www` (ej. `2027-W01` = 04–10 ene); legado: `1..53`. */
     weekNumber: number | string; 
     receiptType?:
       | 'Boleta'
@@ -409,6 +409,18 @@ export interface PettyCashWeekClosure {
     carriedForward: number;
 }
 
+/** Reapertura explícita de un cierre. Impide que la reconciliación vuelva a cerrar la semana. */
+export interface PettyCashWeekReopen {
+    id: string;
+    custodianId: string;
+    weekNumber: string;
+    reopenedAt: string;
+    reopenedByUserId?: string;
+    reopenedByName?: string;
+    reason?: string;
+    previousClosureId?: string;
+}
+
 /** Entrega de dotación semanal confirmada por auditoría (fondo fijo entregado en efectivo). */
 export interface PettyCashFundDelivery {
     id: string;
@@ -467,6 +479,10 @@ export interface PettyCashSettings {
   weekClosures?: PettyCashWeekClosure[];
   /** Pre-cierres presentados por responsables (no sustituyen al cierre ni bloquean gastos). */
   weekPreClosures?: PettyCashWeekPreClosure[];
+  /** Reaperturas explícitas: evitan que un refresh vuelva a cerrar la semana. */
+  weekReopens?: PettyCashWeekReopen[];
+  /** `iso` cuando las claves de semana ya usan ISO (2027-W01 = 04–10 ene). */
+  weekKeyScheme?: 'iso';
   /** Dotaciones semanales confirmadas por auditoría (fondo fijo entregado). */
   fundDeliveries?: PettyCashFundDelivery[];
   /** Numeración de recibo simple y planilla de movilidad (global empresa, todas las sedes). */

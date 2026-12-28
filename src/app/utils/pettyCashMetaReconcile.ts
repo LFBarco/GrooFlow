@@ -19,6 +19,11 @@ import {
 import { getUserOpeningCarryState } from './pettyCashOpeningCarry';
 import type { PettyCashWeekMetaPayload } from './pettyCashMeta';
 import {
+  applyPettyCashWeekReopenTombstones,
+  isPettyCashWeekReopened,
+  mergePettyCashWeekReopens,
+} from './pettyCashWeekReopen';
+import {
   findFundDeliveryForWeek,
   getOpeningFundForWeek,
   isWeekClosed,
@@ -76,26 +81,33 @@ export function mergePettyCashMetaPayloads(
   b: PettyCashWeekMetaPayload
 ): PettyCashWeekMetaPayload {
   const deliveryMap = new Map<string, PettyCashFundDelivery>();
-  for (const d of [...a.fundDeliveries, ...b.fundDeliveries]) {
+  for (const d of [...(a.fundDeliveries ?? []), ...(b.fundDeliveries ?? [])]) {
     const key = weekIdentity(d.custodianId, d.weekNumber);
     const prev = deliveryMap.get(key);
     deliveryMap.set(key, prev ? pickPreferredDelivery(prev, d) : d);
   }
   const closureMap = new Map<string, PettyCashWeekClosure>();
-  for (const c of [...a.weekClosures, ...b.weekClosures]) {
+  for (const c of [...(a.weekClosures ?? []), ...(b.weekClosures ?? [])]) {
     const key = weekIdentity(c.custodianId, c.weekNumber);
     const prev = closureMap.get(key);
     closureMap.set(key, prev ? pickPreferredClosure(prev, c) : c);
   }
   const preMap = new Map<string, (typeof a.weekPreClosures)[number]>();
-  for (const p of [...a.weekPreClosures, ...b.weekPreClosures]) {
+  for (const p of [...(a.weekPreClosures ?? []), ...(b.weekPreClosures ?? [])]) {
     const key = weekIdentity(p.custodianId, p.weekNumber);
     if (!preMap.has(key)) preMap.set(key, p);
   }
+  const weekReopens = mergePettyCashWeekReopens(a.weekReopens, b.weekReopens);
+  const tombstoned = applyPettyCashWeekReopenTombstones(
+    [...closureMap.values()],
+    weekReopens
+  );
   return {
     fundDeliveries: [...deliveryMap.values()],
-    weekClosures: [...closureMap.values()],
+    weekClosures: tombstoned.weekClosures,
     weekPreClosures: [...preMap.values()],
+    weekReopens: tombstoned.weekReopens,
+    weekKeyScheme: a.weekKeyScheme === 'iso' || b.weekKeyScheme === 'iso' ? 'iso' : undefined,
   };
 }
 
@@ -240,7 +252,8 @@ function inferClosuresFromChain(
   deliveries: PettyCashFundDelivery[],
   closures: PettyCashWeekClosure[],
   users: Map<string, User>,
-  globalFundLimit: number
+  globalFundLimit: number,
+  reopens: PettyCashWeekMetaPayload['weekReopens']
 ): PettyCashWeekClosure[] {
   const out = [...closures];
   const custodianIds = new Set<string>();
@@ -253,6 +266,7 @@ function inferClosuresFromChain(
     const weeks = collectCustodianWeeks(custodianId, transactions, deliveries, out);
     for (const weekStr of weeks) {
       if (isWeekClosed(custodianId, weekStr, out)) continue;
+      if (isPettyCashWeekReopened(reopens, custodianId, weekStr)) continue;
 
       const nextWeek = getNextWeekKey(weekStr);
       if (!nextWeek || !weekHasActivity(custodianId, nextWeek, transactions, deliveries)) {
@@ -386,8 +400,13 @@ function realignReconciledClosures(
  * No modifica ni elimina transacciones de gastos/ingresos.
  */
 export function reconcilePettyCashMeta(input: ReconcilePettyCashMetaInput): PettyCashWeekMetaPayload {
-  let fundDeliveries = [...input.meta.fundDeliveries];
-  let weekClosures = [...input.meta.weekClosures];
+  let fundDeliveries = [...(input.meta.fundDeliveries ?? [])];
+  const tombstoned = applyPettyCashWeekReopenTombstones(
+    [...(input.meta.weekClosures ?? [])],
+    input.meta.weekReopens
+  );
+  let weekClosures = tombstoned.weekClosures;
+  const weekReopens = tombstoned.weekReopens;
   const users = usersById(input.users);
 
   fundDeliveries = reconcileFundDeliveriesFromTransactions(
@@ -403,7 +422,8 @@ export function reconcilePettyCashMeta(input: ReconcilePettyCashMetaInput): Pett
     fundDeliveries,
     weekClosures,
     users,
-    input.globalFundLimit
+    input.globalFundLimit,
+    weekReopens
   );
 
   weekClosures = realignReconciledClosures(
@@ -416,8 +436,10 @@ export function reconcilePettyCashMeta(input: ReconcilePettyCashMetaInput): Pett
 
   return {
     weekClosures,
-    weekPreClosures: [...input.meta.weekPreClosures],
+    weekPreClosures: [...(input.meta.weekPreClosures ?? [])],
     fundDeliveries,
+    weekReopens,
+    weekKeyScheme: input.meta.weekKeyScheme,
   };
 }
 

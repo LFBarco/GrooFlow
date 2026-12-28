@@ -263,3 +263,63 @@ it('on 409 for data:pettyCashMeta and settings:alertReadState preserves remote e
   const aVal = (metaBody as { value: { readIds: string[] } }).value;
   expect(aVal.readIds.sort()).toEqual(['alert-1', 'alert-2', 'alert-3']);
 });
+
+it('on 409 for data:pettyCashMeta a reopen tombstone drops the remote closure', async () => {
+  let putCount = 0;
+  let metaBody: unknown;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1) {
+          return new Response(JSON.stringify({ ok: false, error: 'Los datos cambiaron.' }), {
+            status: 409,
+          });
+        }
+        metaBody = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ ok: true, revision: `rev-${putCount}` }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          value: {
+            weekClosures: [
+              {
+                id: 'c-w47',
+                custodianId: 'u1',
+                weekNumber: '2026-W47',
+                closedAt: '2026-11-20T10:00:00.000Z',
+              },
+            ],
+            weekPreClosures: [],
+            fundDeliveries: [],
+            weekReopens: [],
+          },
+          revision: 'rev-m1',
+        }),
+        { status: 200 }
+      );
+    })
+  );
+
+  await restRepository.kv.set('data:pettyCashMeta', {
+    weekClosures: [],
+    weekPreClosures: [],
+    fundDeliveries: [],
+    weekReopens: [
+      {
+        id: 'reopen-u1-2026-W47',
+        custodianId: 'u1',
+        weekNumber: '2026-W47',
+        reopenedAt: '2026-11-21T10:00:00.000Z',
+      },
+    ],
+  });
+  const mVal = (metaBody as {
+    value: { weekClosures: Array<{ id: string }>; weekReopens: Array<{ id: string }> };
+  }).value;
+  expect(mVal.weekClosures).toEqual([]);
+  expect(mVal.weekReopens.map((r) => r.id)).toEqual(['reopen-u1-2026-W47']);
+});

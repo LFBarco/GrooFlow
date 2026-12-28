@@ -28,6 +28,7 @@ describe('pettyCashMeta', () => {
     const stripped = stripPettyCashMetaForSystemKv(withMeta);
     expect(stripped.pettyCash.weekClosures).toEqual([]);
     expect(stripped.pettyCash.fundDeliveries).toEqual([]);
+    expect(stripped.pettyCash.weekReopens).toEqual([]);
     expect(stripped.pettyCash.totalFundLimit).toBe(withMeta.pettyCash.totalFundLimit);
   });
 
