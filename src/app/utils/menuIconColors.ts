@@ -48,6 +48,7 @@ const SEED_BY_MODULO: Record<string, string> = {
   'Banco de Firmas': 'text-sky-400 group-hover/btn:text-sky-300',
   'Directorio Telefónico': 'text-sky-400 group-hover/btn:text-sky-300',
   'Recursos Humanos': 'text-blue-400 group-hover/btn:text-blue-300',
+  'Descansos y Citas': 'text-teal-400 group-hover/btn:text-teal-300',
   Productos: 'text-fuchsia-400 group-hover/btn:text-fuchsia-300',
   Compras: 'text-purple-400 group-hover/btn:text-purple-300',
   Auditoría: 'text-orange-400 group-hover/btn:text-orange-300',

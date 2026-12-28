@@ -146,6 +146,7 @@ const loadBancoFirmasModule = named(
 );
 const loadTelefonosModule = named(() => import('./components/telefonos/TelefonosModule'), 'TelefonosModule');
 const loadRrhhModule = named(() => import('./components/rrhh/RrhhModule'), 'RrhhModule');
+const loadDescansosModule = named(() => import('./components/descansos/DescansosModule'), 'DescansosModule');
 const loadCatalogCrudPage = named(() => import('./components/rrhh/CatalogCrudPage'), 'CatalogCrudPage');
 const loadReconciliationModule = named(
   () => import('./reconciliation/ui/ReconciliationModule'),
@@ -200,6 +201,7 @@ export const NominaDescuentosModule = lazy(loadNominaDescuentosModule);
 export const BancoFirmasModule = lazy(loadBancoFirmasModule);
 export const TelefonosModule = lazy(loadTelefonosModule);
 export const RrhhModule = lazy(loadRrhhModule);
+export const DescansosModule = lazy(loadDescansosModule);
 export const CatalogCrudPage = lazy(loadCatalogCrudPage);
 export const ReconciliationModule = lazy(loadReconciliationModule);
 export const UserProfileDialog = lazy(loadUserProfileDialog);
@@ -246,6 +248,7 @@ const VIEW_LOADERS: Record<ViewType, Array<() => Promise<unknown>>> = {
   rrhhAreas: [loadCatalogCrudPage],
   rrhhPuestos: [loadCatalogCrudPage],
   rrhhTurnosCatalog: [loadCatalogCrudPage],
+  descansosCitas: [loadDescansosModule],
   reconciliation: [loadReconciliationModule],
   profile: [loadUserProfilePage],
 };

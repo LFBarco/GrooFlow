@@ -27,6 +27,7 @@ import {
   Phone,
   CalendarRange,
   PenLine,
+  HeartPulse,
 } from 'lucide-react';
 
 import type { ViewType } from '../routes';
@@ -275,6 +276,15 @@ export const MODULE_IDENTITY: Partial<Record<ViewType, ModuleIdentity>> = {
     title: 'Catálogo de Turnos',
     subtitle: 'Horarios, códigos y esquemas de turnos de personal.',
     icon: Clock,
+  }),
+  descansosCitas: id({
+    ambientA: GF_PALETTE.cyan,
+    ambientB: GF_PALETTE.emerald,
+    accent: '#2dd4bf',
+    accentGlow: 'rgba(45, 212, 191, 0.45)',
+    title: 'Descansos y citas médicas',
+    subtitle: 'Solicitudes del portal, revisión de RR. HH. y control de incapacidad.',
+    icon: HeartPulse,
   }),
   menuConfig: id({
     ambientA: GF_PALETTE.navy,

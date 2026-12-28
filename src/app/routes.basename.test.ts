@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getRouterBasename, isKnownAppPath, pathToView } from './routes';
+import { getRouterBasename, isKnownAppPath, parseRrhhPortalMode, pathToView } from './routes';
 
 describe('getRouterBasename', () => {
   it('usa /grooflow en Hostinger y Vite', () => {
@@ -26,5 +26,8 @@ describe('pathToView / isKnownAppPath', () => {
     expect(pathToView('/grooflow/ruta-inventada')).toBeNull();
     expect(isKnownAppPath('/foo')).toBe(false);
     expect(isKnownAppPath('/config/menu')).toBe(true);
+    expect(isKnownAppPath('/portal/rrhh/solicitudes')).toBe(true);
+    expect(parseRrhhPortalMode('/grooflow/portal/rrhh/seguimiento')).toBe('seguimiento');
+    expect(pathToView('/descansos-citas')).toBe('descansosCitas');
   });
 });

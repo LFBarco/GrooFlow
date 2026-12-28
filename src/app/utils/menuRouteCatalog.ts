@@ -40,6 +40,8 @@ const LABEL_TO_PATH: Record<string, string> = {
   'cursos mkt': '/marketing-eventos',
   cashback: '/cashback',
   telefonos: '/directorio-telefonico',
+  'descansos y citas medicas': '/descansos-citas',
+  'descansos y citas': '/descansos-citas',
 };
 
 function normalizeLabelKey(value: string): string {

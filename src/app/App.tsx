@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense, useTransition, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { pathToView, viewToPath, type ViewType, VIEW_REQUIRED_MODULE, DEFAULT_VIEW, parseEquipmentPublicCode } from "./routes";
+import { pathToView, viewToPath, type ViewType, VIEW_REQUIRED_MODULE, DEFAULT_VIEW, parseEquipmentPublicCode, parseRrhhPortalMode } from "./routes";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { AccessDeniedPage } from "./pages/AccessDeniedPage";
 import { PasswordRecoveryPage, isPasswordRecoveryUrl } from "./pages/PasswordRecoveryPage";
 import { EquipmentPublicPage } from "./pages/EquipmentPublicPage";
+import { RrhhPortalPage } from "./pages/RrhhPortalPage";
 import { Transaction, Category, TransactionType, InvoiceDraft, Provider, Product, PurchaseRequest, RequestStatus, User, SystemSettings, PettyCashTransaction, PettyCashWeekClosure, PettyCashWeekPreClosure, PettyCashFundDelivery, SystemAlert, AlertThresholds, ChartOfAccountEntry } from "./types";
 import {
   getAllSedeNames,
@@ -120,6 +121,7 @@ import {
   BancoFirmasModule,
   TelefonosModule,
   RrhhModule,
+  DescansosModule,
   CatalogCrudPage,
   ReconciliationModule,
   UserProfilePage,
@@ -321,6 +323,7 @@ import {
   PETTY_CASH_META_KV_KEY,
   isPettyCashMetaEmpty,
   resolvePettyCashMeta,
+  settingsWithLivePettyCashMeta,
   stripPettyCashMetaForSystemKv,
   emptyPettyCashMeta,
 } from "./utils/pettyCashMeta";
@@ -2010,9 +2013,13 @@ export default function App() {
   const applySystemSettingsRemoteRef = useRef<((items: SystemSettings) => void) | null>(null);
   applySystemSettingsRemoteRef.current = (items) => {
     if (!isDataLoaded || signingOutRef.current || !systemSettingsHydratedFromKvRef.current) return;
-    const merged = mergeSystemSettingsSqlAndKv(
+    const mergedSettings = mergeSystemSettingsSqlAndKv(
       items,
       systemSettingsKvLatestRef.current
+    );
+    const merged = mergePettyCashMetaIntoSettings(
+      mergedSettings,
+      pettyCashMetaKvLatestRef.current
     );
     if (
       !shouldApplyObjectRemoteSnapshot(
@@ -3129,6 +3136,9 @@ export default function App() {
     (() => {
       const mod = VIEW_REQUIRED_MODULE[urlView];
       if (!mod) return null;
+      if (urlView === 'descansosCitas') {
+        return hasPermission(mod) || hasPermission('Recursos Humanos') ? null : mod;
+      }
       return hasPermission(mod) ? null : mod;
     })();
 
@@ -3301,7 +3311,10 @@ export default function App() {
 
   const handleClosePettyCashWeek = useCallback(
     (closure: PettyCashWeekClosure) => {
-      const prev = systemSettingsKvLatestRef.current;
+      const prev = settingsWithLivePettyCashMeta(
+        systemSettingsKvLatestRef.current,
+        pettyCashMetaKvLatestRef.current
+      );
       const next: SystemSettings = {
         ...prev,
         pettyCash: {
@@ -3347,7 +3360,12 @@ export default function App() {
           c.custodianId === payload.custodianId &&
           weekKeyMatches(c.weekNumber, payload.weekNumber)
       );
-      const prev = systemSettingsKvLatestRef.current;
+      const prev = settingsWithLivePettyCashMeta(
+        (systemSettings.pettyCash?.weekClosures?.length ?? 0) > 0
+          ? systemSettings
+          : systemSettingsKvLatestRef.current,
+        pettyCashMetaKvLatestRef.current
+      );
       const next: SystemSettings = {
         ...prev,
         pettyCash: {
@@ -3658,6 +3676,16 @@ export default function App() {
     return (
       <div className="bg-background text-foreground transition-colors duration-500">
         <EquipmentPublicPage code={publicEquipmentCode} />
+        <Toaster />
+      </div>
+    );
+  }
+
+  const rrhhPortalMode = parseRrhhPortalMode(location.pathname);
+  if (rrhhPortalMode) {
+    return (
+      <div className="bg-background text-foreground transition-colors duration-500">
+        <RrhhPortalPage mode={rrhhPortalMode} />
         <Toaster />
       </div>
     );
@@ -4513,6 +4541,16 @@ export default function App() {
             <div className="animate-in fade-in duration-150">
               <Suspense fallback={<RouteLoader />}>
                 <TelefonosModule />
+              </Suspense>
+            </div>
+          )}
+
+          {view === 'descansosCitas' && (
+            <div className="animate-in fade-in duration-150">
+              <Suspense fallback={<RouteLoader />}>
+                <DescansosModule
+                  canEdit={hasPermission('Descansos y Citas') || hasPermission('Recursos Humanos')}
+                />
               </Suspense>
             </div>
           )}

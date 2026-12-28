@@ -43,6 +43,7 @@ export type ViewType =
   | 'rrhhAreas'
   | 'rrhhPuestos'
   | 'rrhhTurnosCatalog'
+  | 'descansosCitas'
   | 'reconciliation'
   | 'profile';
 
@@ -103,6 +104,7 @@ export const VIEW_TO_PATH: Record<ViewType, string> = {
   rrhhAreas: '/catalogo/areas',
   rrhhPuestos: '/catalogo/puestos',
   rrhhTurnosCatalog: '/catalogo/turnos',
+  descansosCitas: '/descansos-citas',
   reconciliation: '/conciliacion',
   profile: '/perfil',
 };
@@ -131,7 +133,19 @@ export function pathToView(pathname: string): ViewType | null {
 }
 
 export function isKnownAppPath(pathname: string): boolean {
-  return pathToView(pathname) !== null || parseEquipmentPublicCode(pathname) !== null;
+  return (
+    pathToView(pathname) !== null ||
+    parseEquipmentPublicCode(pathname) !== null ||
+    parseRrhhPortalMode(pathname) !== null
+  );
+}
+
+/** Portal público de descansos y citas (QR, sin login). */
+export function parseRrhhPortalMode(pathname: string): 'solicitudes' | 'seguimiento' | null {
+  const normalized = normalizeAppPath(pathname);
+  if (normalized === '/portal/rrhh/solicitudes' || normalized === '/portal/rrhh') return 'solicitudes';
+  if (normalized === '/portal/rrhh/seguimiento') return 'seguimiento';
+  return null;
 }
 
 /** Código de equipo desde ruta pública `/e/{CODIGO}` (ficha QR sin login). */
@@ -195,6 +209,7 @@ export const VIEW_REQUIRED_MODULE: Record<ViewType, string> = {
   rrhhAreas: 'Catálogo Áreas',
   rrhhPuestos: 'Catálogo Puestos',
   rrhhTurnosCatalog: 'Catálogo Turnos',
+  descansosCitas: 'Descansos y Citas',
   reconciliation: 'Conciliación',
   profile: '',
 };
@@ -243,5 +258,6 @@ export const VIEW_REDIRECT_PRIORITY: ViewType[] = [
   'rrhhAreas',
   'rrhhPuestos',
   'rrhhTurnosCatalog',
+  'descansosCitas',
   'reconciliation',
 ];
